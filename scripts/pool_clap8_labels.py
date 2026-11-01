@@ -2,7 +2,7 @@
 """CLAP-ASMR v8.x as a free labeller on a pool's clips: its 20-label head's probabilities, and the labels at or above
 --thresh, written to <pool>/clap8.jsonl next to the LLM judges' files (merge_votes.py reads it as "clap8").
 
-  python pool_clap8_labels.py --pool D:/t2a/pool_ytdense2 --ckpt D:/t2a/clap_v82/best
+  python pool_clap8_labels.py --pool D:/t2a/pool_ytdense2
 """
 from __future__ import annotations
 import argparse, glob, json, os, re, sys
@@ -21,7 +21,8 @@ def safe(uid: str) -> str: return re.sub(r"[^A-Za-z0-9_.-]", "_", uid)
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pool", type=Path, default=None)
-    ap.add_argument("--ckpt", type=Path, required=True)
+    ap.add_argument("--ckpt", type=Path, default=Path("D:/t2a/clap_v86/best"),
+                    help="CLAP-ASMR v8.x dir (default: v8.6, the default since 2026-11-01; Hub aoxo/clap-ft-data v8_6_ckpt/best)")
     ap.add_argument("--thresh", type=float, default=0.5)
     ap.add_argument("--uids", type=Path, nargs="*", default=[], help="score these clips (jsonl with uid) instead of the pool's")
     ap.add_argument("--clips", type=Path, nargs="*", default=[], help="with --uids: pool dirs holding their audio")
