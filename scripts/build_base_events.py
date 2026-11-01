@@ -14,7 +14,8 @@ Sources
             stream is copied, not re-encoded, cut to 10.0 s. Split: the mirror holds almost no eval segments, so
             AudioSet's test rows are a fixed tenth of the selected clips (sha1("audioset:<ytid>") % 10 == 1, see
             heldout_bucket), plus any official eval segment.
-  FSD50K    Fhrozen/FSD50k clips (wav). FSD50K propagates every label to its ancestors, so a clip keeps only its most
+  FSD50K    labels and metadata from Fhrozen/FSD50k, audio (original wavs) from the Chand0320/fsd50k_hf parquet
+            mirror. FSD50K propagates every label to its ancestors, so a clip keeps only its most
             specific labels before mapping (a "Pour" clip is not also "Liquid" -> water). The 10 s window with the most
             energy is encoded to 48 kbps mono Opus. Split: FSD50K eval is test, dev is train.
 A leaf takes a MID's clips only if ontology v2 maps the MID to it (exact MIDs, no descendants).
@@ -36,7 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from content_filter import blocked_title
 
-AS_REPO, FSD_REPO = "danjacobellis/audioset_opus_24kbps", "Fhrozen/FSD50k"
+AS_REPO, FSD_PQ = "danjacobellis/audioset_opus_24kbps", "Chand0320/fsd50k_hf"
 AS_LICENCE = "AudioSet labels CC BY 4.0 (Google); audio from YouTube, rights with the uploaders (research use)"
 FSD_LIC = {"creativecommons.org/publicdomain/zero": "CC0-1.0", "creativecommons.org/licenses/by/": "CC-BY",
            "creativecommons.org/licenses/by-nc/": "CC-BY-NC", "creativecommons.org/licenses/sampling+": "Sampling+"}
@@ -229,11 +230,13 @@ def main() -> int:
 
     name_of = {n["id"]: n["name"] for n in asont}
 
-    def fsd_one(r):
+    import io
+    import pyarrow.parquet as pq
+
+    def fsd_one(r, data: bytes):
         rel = f"events/fsd50k/{hh(r['fname'])}/{r['fname']}.opus"; dst = a.out / rel
         try:
-            wav = fetch(FSD_REPO, f"clips/{r['fsd_split']}/{r['fname']}.wav", a.work / "fsd")
-            y, s = sf.read(wav, dtype="float32", always_2d=True); y = y.mean(1)
+            y, s = sf.read(io.BytesIO(data), dtype="float32", always_2d=True); y = y.mean(1)
             win = int(10 * s); st = 0
             if len(y) > win:                       # the 10 s window with the most energy, 0.5 s steps
                 e = np.concatenate([[0], np.cumsum(y.astype(np.float64) ** 2)]); hop = s // 2
@@ -242,15 +245,29 @@ def main() -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(s), "-ac", "1", "-i", "pipe:0", "-ar", "48000",
                                 "-c:a", "libopus", "-b:a", "48k", "-ac", "1", str(dst)], input=seg.tobytes(), capture_output=True)
-            os.remove(wav)
             if p.returncode: raise RuntimeError(p.stderr[-200:])
             put(r, rel, len(seg) / s, r["licence"], r["fname"], [name_of.get(m, m) for m in r["mids"]])
         except Exception as e: log(f"fsd {r['fname']} failed: {e!r}")
 
-    with ThreadPoolExecutor(a.enc_workers) as ex: list(ex.map(fsd_one, [r for r in picked if r["source"] == "fsd50k"]))
-    log(f"FSD50K written: {sum(r['source'] == 'fsd50k' for r in rows)}")
+    # FSD50K audio from a parquet mirror of the original wavs (id = FSD50K fname): 50 shards instead of ~10k single-file
+    # requests, which run into the Hub's rate limit
+    want = {r["fname"]: r for r in picked if r["source"] == "fsd50k"}
+    from huggingface_hub import HfApi
+    shards = sorted(f for f in HfApi().list_repo_files(FSD_PQ, repo_type="dataset") if f.endswith(".parquet"))
 
-    import pyarrow.parquet as pq
+    def fsd_shard(f):
+        lp = fetch(FSD_PQ, f, a.work / "fsdpq"); pf = pq.ParquetFile(lp); off = 0; n = 0
+        for g in range(pf.metadata.num_row_groups):
+            ids = [str(x) for x in pf.read_row_group(g, columns=["id"]).column("id").to_pylist()]
+            hit = [k for k, x in enumerate(ids) if x in want]
+            if hit:
+                col = pf.read_row_group(g, columns=["audio"]).column("audio")
+                for k in hit: fsd_one(want[ids[k]], col[k].as_py()["bytes"]); n += 1
+            off += len(ids)
+        os.remove(lp); log(f"fsd shard {f}: {n}")
+    with ThreadPoolExecutor(a.dl_workers) as ex: list(ex.map(fsd_shard, shards))
+    log(f"FSD50K written: {sum(r['source'] == 'fsd50k' for r in rows)} of {len(want)}")
+
     by_file = defaultdict(list)
     for r in picked:
         if r["source"] == "audioset": by_file[r["file"]].append(r)
