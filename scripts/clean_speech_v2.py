@@ -249,8 +249,8 @@ def main() -> int:
         item = q.get()
         if item is None: finished += 1; continue
         (repo, src), x48 = item
-        pending.append(f"{repo}|{src}"); n_done += 1
-        if x48 is None: continue
+        n_done += 1
+        if x48 is None: continue                   # download failed: not marked done, a rerun retries it
         try:
             ws = sorted(by_rec[(repo, src)], key=lambda w: w["start"])
             dur = len(x48) / SR48
@@ -278,7 +278,7 @@ def main() -> int:
             for s in st: stats_f.write(json.dumps(s) + "\n")
             stats_f.flush()
             kept = [(w, s) for w, s in zip(ws, st) if s["keep"]]
-            if not kept: continue
+            if not kept: pending.append(f"{repo}|{src}"); continue
             # ---- flow rows: one per kept window ----
             seg16, seg24 = [], []
             for w, s in kept:
@@ -346,10 +346,15 @@ def main() -> int:
                              "spk": torch.from_numpy(spk[ci]).half(),
                              "clean_vnr": float(np.median([s["clean_vnr"] for _, s in ch]))})
                 tot["spans"] += 1; tot["span_s"] += rows[-1]["dur"]
+            pending.append(f"{repo}|{src}")               # done only once its rows exist
         except torch.OutOfMemoryError:
             torch.cuda.empty_cache(); log(f"  OOM on {src}; skipped")
         except Exception as e:
             log(f"  {src}: {type(e).__name__} {str(e)[:160]}")
+            if "CUDA error" in str(e):
+                # the CUDA context is gone: every later recording would fail and be lost (2026-11-01 lost ~2,270 so).
+                # Keep what is finished and stop; a rerun resumes.
+                flush(final=True); log("CUDA context lost: stopping; rerun to resume"); return 1
         flush()
         if n_done % 20 == 0:
             el = time.time() - t0
