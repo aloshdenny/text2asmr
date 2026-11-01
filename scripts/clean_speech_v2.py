@@ -31,7 +31,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from content_filter import BLOCK, blocked_title
-from screen_transcripts import AGES, TERMS
+from screen_transcripts import AGES, PARENT_INCEST, TERMS
 
 SR48, SR24, SR16 = 48_000, 24_000, 16_000
 TOK16, TOK24 = 640, 960                     # samples per S3 token (40 ms) at 16 / 24 kHz
@@ -69,22 +69,27 @@ def gap_quiet(x16: np.ndarray, g0: float, g1: float, voice_db: float, margin: fl
     return float(np.percentile(frame_db(x16[int((g0 + edge) * SR16): int((g1 - edge) * SR16)]), 80)) <= voice_db - margin
 
 
-class FinalScreen:
-    """The content filter again at training time, against whatever lists are current then (they were regenerated twice
-    while this data was being built): the recording is on blocked_recordings.txt or blocked by any transcript screen,
-    its title is blocked, or the row's own script matches the title filter's terms or the transcript terms."""
+# The current transcript screen (2026-11-01: minor-coded material only; it replaces transcript_screen{,_v2}.jsonl).
+TRANSCRIPT_SCREEN = "transcript_screen_v3.jsonl"
 
-    def __init__(self, fused: Path = Path(r"D:\t2a\fused")):
+
+class FinalScreen:
+    """The content filter again at training time, against whatever lists are current then (they were regenerated three
+    times while this data was being built): the recording is on blocked_recordings.txt or blocked by the current
+    transcript screen, its title is blocked, or the row's own script matches the title filter's terms or the transcript
+    terms. A span row carries only its first window's uid, so the script check runs on the whole span's text: it is the
+    same check screen_speech_manifest.py runs on each window, so no blocked window can ride in a span."""
+
+    def __init__(self, fused: Path = Path(r"D:\t2a\fused"), screen: str = TRANSCRIPT_SCREEN):
         self.recs = {l.strip() for l in open(fused / "blocked_recordings.txt", encoding="utf-8") if l.strip()} \
             if (fused / "blocked_recordings.txt").exists() else set()
-        for f in sorted(fused.glob("transcript_screen*.jsonl")):
-            self.recs |= {r["rec"] for r in map(json.loads, open(f, encoding="utf-8")) if r.get("blocked")}
+        self.recs |= {r["rec"] for r in map(json.loads, open(fused / screen, encoding="utf-8")) if r.get("blocked")}
         self.dropped = 0
 
     def __call__(self, uid: str, text: str) -> bool:
         """True = keep."""
         rec, t = re.sub(r"_\d+(_x\d+)?$", "", uid), (text or "").lower()
-        bad = rec in self.recs or blocked_title(rec) or BLOCK.search(t) or TERMS.search(t) or AGES.search(t)
+        bad = rec in self.recs or blocked_title(rec) or BLOCK.search(t) or TERMS.search(t) or AGES.search(t) or PARENT_INCEST.search(t)
         self.dropped += bool(bad)
         return not bad
 
@@ -114,7 +119,7 @@ def main() -> int:
     ap.add_argument("--exclude", type=Path, nargs="*",
                     default=[p for p in [Path(r"D:\t2a\fused\blocked_speech_uids.txt")] if p.exists()])
     ap.add_argument("--transcript-screen", type=Path, nargs="*",
-                    default=[p for p in [Path(r"D:\t2a\fused\transcript_screen.jsonl")] if p.exists()])
+                    default=[p for p in [Path(r"D:\t2a\fused") / TRANSCRIPT_SCREEN] if p.exists()])
     ap.add_argument("--hours", type=float, default=300.0, help="raw window hours to process, half per corpus")
     ap.add_argument("--creator-cap-h", type=float, default=1.0)
     ap.add_argument("--creators", default="", help="only these creators, no caps (reference picking)")
@@ -152,7 +157,7 @@ def main() -> int:
         if not only and r["creator"] in HOLD_OUT: why["held-out A/B creator"] += 1; continue
         if blocked_title(r["source"]): why["blocked title"] += 1; continue
         if r["source"] in blocked_recs: why["transcript screen"] += 1; continue
-        if TERMS.search(text) or AGES.search(text): why["script terms"] += 1; continue
+        if TERMS.search(text) or AGES.search(text) or PARENT_INCEST.search(text): why["script terms"] += 1; continue
         if r["uid"] in drop_uids: why["exclude list"] += 1; continue
         by_rec[(r["repo"], r["source"])].append(r)
     log(f"content filter dropped {dict(why)}; {sum(map(len, by_rec.values()))} windows in {len(by_rec)} recordings remain")
