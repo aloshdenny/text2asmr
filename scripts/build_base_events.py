@@ -4,7 +4,7 @@
 Run on a pod with ~120 GB of disk (the AudioSet mirror is 58 GB of 24 kbps Opus parquet; files are fetched in
 parallel, read twice, then deleted).
 
-  python build_base_events.py --ontology data/ontology_v2.json --csv-dir csv/ --out /workspace/base_ds \\
+  python build_base_events.py --ontology ontology/ontology_v2.json --csv-dir csv/ --out /workspace/base_ds \\
       --cap-train 1500 --cap-test 200
 
 Sources

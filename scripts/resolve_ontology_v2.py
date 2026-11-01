@@ -3,7 +3,7 @@
 labels (FSD50K's vocabulary.csv, matched by MID). A name that does not resolve exactly is dropped, never guessed.
 
   python resolve_ontology_v2.py --draft ~/text2asmr-shared/ontology_v2.json --audioset-ontology ontology.json \\
-      --audioset-classes class_labels_indices.csv --fsd50k-vocab vocabulary.csv --out data/ontology_v2.json
+      --audioset-classes class_labels_indices.csv --fsd50k-vocab vocabulary.csv --out ontology/ontology_v2.json
 
 Each leaf gains:
   audioset            [{name, mid, labelled}]: labelled = the MID is one of AudioSet's 527 labelled classes (only

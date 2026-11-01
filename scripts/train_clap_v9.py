@@ -17,7 +17,7 @@ Both stages add CLAP's contrastive loss on one positive label's prompt per row (
 The saved dir is a CLAP model plus head.pt (legacy, 20 x 512: the same file v8 tools read, so train_clap_v8.py
 --eval-only, pool_clap8_labels.py and score_queue_v8.py score it unchanged), leaf_head.pt and v9_meta.json.
 
-  python train_clap_v9.py --stage base --init laion/clap-htsat-unfused --ontology data/ontology_v2.json \\
+  python train_clap_v9.py --stage base --init laion/clap-htsat-unfused --ontology ontology/ontology_v2.json \\
       --events /workspace/base_ds/events/manifest.jsonl --out /workspace/clap_v9_base
   python train_clap_v9.py --stage finetune --init D:/t2a/clap_v9/base/best --ontology ... --events ... \\
       <train_clap_v8.py's --fused/--humans/--clips/--trigger-manifest/--exclude/--external> --out D:/t2a/clap_v9/ft
