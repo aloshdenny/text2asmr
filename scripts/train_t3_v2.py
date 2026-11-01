@@ -51,9 +51,12 @@ def main() -> int:
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--lora-r", type=int, default=64)
     ap.add_argument("--eval-pct", type=float, default=2.0)
+    ap.add_argument("--eval-creators", default="", help="hold out exactly these creators (comma list) instead of the --eval-pct hash split: DeepASMR has 13 English speakers, so 2%% holds out none")
+    ap.add_argument("--fused", type=Path, default=Path(r"D:\t2a\fused"), help="where FinalScreen reads the current blocked lists (--kind span)")
     ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--save-every", type=int, default=2000)
     ap.add_argument("--max-steps", type=int, default=0, help="smoke test: stop after N optimizer steps")
+    ap.add_argument("--eval-only", action="store_true", help="print the --init-adapter's (or base Chatterbox's) held-out loss and exit")
     ap.add_argument("--max-shards", type=int, default=0, help="smoke test: load only N shards")
     ap.add_argument("--kind", default="", help="only rows of this kind (clean_speech_v2.py: 'span' = stitched T3 rows)")
     ap.add_argument("--min-clean-vnr", type=float, default=0.0, help="skip rows whose cleaned voice-to-noise ratio is lower")
@@ -78,7 +81,7 @@ def main() -> int:
     if a.kind:                                  # clean_speech_v2.py rows: re-screen against the current lists
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from clean_speech_v2 import FinalScreen
-        screen = FinalScreen()
+        screen = FinalScreen(a.fused)
     rows, dropped = [], {"content filter": 0, "no prompt": 0, "too long": 0, "text too long": 0, "kind / vnr": 0}
     for f in sorted(glob.glob(str(a.data / "shard_*.pt")))[: a.max_shards or None]:
         for r in torch.load(f, weights_only=False):
@@ -91,8 +94,10 @@ def main() -> int:
             if len(t) + 2 > a.max_text: dropped["text too long"] += 1; continue
             rows.append({"text": t, "speech": r["speech"].long(), "prompt": r["prompt"][-PROMPT_TOKENS:].long(),
                          "spk": r["spk"].float(), "creator": r.get("creator") or "", "dur": r["dur"]})
-    ev = [r for r in rows if is_eval_creator(r["creator"], a.eval_pct)]
-    tr = [r for r in rows if not is_eval_creator(r["creator"], a.eval_pct)]
+    held = set(filter(None, a.eval_creators.split(",")))
+    is_ev = (lambda c: c in held) if held else (lambda c: is_eval_creator(c, a.eval_pct))
+    ev = [r for r in rows if is_ev(r["creator"])]
+    tr = [r for r in rows if not is_ev(r["creator"])]
     log(f"windows: train {len(tr)} ({sum(r['dur'] for r in tr) / 3600:.0f} h), eval {len(ev)} "
         f"({len({r['creator'] for r in ev})} held-out creators); dropped {dropped}")
 
@@ -156,8 +161,9 @@ def main() -> int:
         ls = [x for x in ls if not math.isnan(x)]
         return sum(ls) / max(1, len(ls))
 
-    if initial_eval:                            # the starting adapter's loss on these held-out windows, for comparison
-        log(f"EVAL step 0 (initial adapter) held-out-creator loss {evaluate():.4f}")
+    if initial_eval or a.eval_only:             # the starting adapter's loss on these held-out windows, for comparison
+        log(f"EVAL step 0 ({a.init_adapter or 'base Chatterbox, fresh LoRA'}) held-out-creator loss {evaluate():.4f}")
+        if a.eval_only: log("EVAL_DONE"); return 0
     best = float("inf"); t0 = time.time(); micro = 0; run = []
     ft.t3.train()
     while step < total:
@@ -180,7 +186,7 @@ def main() -> int:
     if el < best: ft.save(a.out / "best", step)
     if a.push:
         from huggingface_hub import HfApi
-        api = HfApi(); api.create_repo(a.push, exist_ok=True)
+        api = HfApi(); api.create_repo(a.push, private=True, exist_ok=True)     # new repos private (CC BY-NC data in v9)
         # only the adapter: PEFT's auto README has an empty base_model (the Hub rejects it) and trainer_state.pt
         # is optimizer state for resuming, not part of the model. The card lives in docs/T2A_V1_MODEL_CARD.md.
         api.upload_folder(repo_id=a.push, folder_path=str(a.out / "best"), path_in_repo="adapter",
