@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""T2A v2 data: content-filtered, denoised speech windows -> S3 tokens (T3) and mels (S3Gen flow).
+
+What changes against prep_t3_v2.py (T2A v1's data):
+  * content filter first: a window is dropped when its recording's title names a blocked theme
+    (content_filter.blocked_title, fixed 2026-10-18), when the transcript screen blocked its recording, when its own
+    script names one (screen_transcripts TERMS / AGES), or when it is on an --exclude uid list
+  * every window's voice-to-noise ratio (VNR: speech p95 level over the local p10 floor, 20 ms frames) is scored on
+    the raw audio and again after DeepFilterNet3; windows that stay noisy, or whose voice the enhancer ate (whispers
+    are at risk), are dropped. Stats are kept for every window so training can also drop noisy creators
+  * everything is tokenised from the cleaned audio
+  * T3 rows ("span") are runs of consecutive clean windows stitched across quiet gaps (<= --max-gap-s, nothing
+    above voice - 30 dB in it) up to a target drawn from [--min-s, --max-span-s], with the gap's pause tag in the
+    text, so long stories train on long continuous targets. The 4 s before the span is the continuation prompt
+  * S3Gen flow rows ("win"): per window, the cleaned 24 kHz mel (80 x 2 frames per token), its tokens and the
+    CAMPPlus x-vector, until --mel-hours of them are stored
+
+Streams recording by recording (download -> decode -> clean -> tokenise -> delete), resumable via done_recordings.txt.
+
+  python clean_speech_v2.py --manifest <speech_windows_v2.jsonl> --out D:/t2a/t2av2/data --hours 300
+  python clean_speech_v2.py --manifest ... --out D:/t2a/t2av2/refs --creators DeclanChance,soundkitten --keep-audio
+"""
+from __future__ import annotations
+import argparse, json, os, queue, random, re, subprocess, sys, threading, time, zlib
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from content_filter import BLOCK, blocked_title
+from screen_transcripts import AGES, TERMS
+
+SR48, SR24, SR16 = 48_000, 24_000, 16_000
+TOK16, TOK24 = 640, 960                     # samples per S3 token (40 ms) at 16 / 24 kHz
+HOLD_OUT = ("DeclanChance", "soundkitten")  # the A/B voices: kept out of training so the test measures generalisation
+
+
+def log(m): print(f"[{time.strftime('%F %T')}] {m}", flush=True)
+
+
+def rec_of(uid: str) -> str: return re.sub(r"_\d+$", "", uid)
+
+
+def is_eval_creator(c: str, pct: float = 2.0) -> bool:      # same split as train_t3_v2.py
+    return zlib.crc32((c or "").encode()) % 10000 < pct * 100
+
+
+def frame_db(x: np.ndarray, sr: int = SR16, hop: float = 0.02) -> np.ndarray:
+    h = int(sr * hop); n = len(x) // h
+    if n == 0: return np.full(1, -120.0)
+    return 10 * np.log10((x[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+
+
+def level_stats(x16: np.ndarray, s: float, e: float, ctx: float = 2.0) -> tuple[float, float]:
+    """(voice dB, floor dB): p95 of the window's 20 ms frames, p10 of the frames in the window +- ctx s."""
+    a, b = int(s * SR16), int(e * SR16)
+    voice = float(np.percentile(frame_db(x16[a:b]), 95))
+    floor = float(np.percentile(frame_db(x16[max(0, a - int(ctx * SR16)): b + int(ctx * SR16)]), 10))
+    return voice, floor
+
+
+def gap_quiet(x16: np.ndarray, g0: float, g1: float, voice_db: float, margin: float = 25.0, edge: float = 0.25) -> bool:
+    """The gap is a pause, not untranscribed speech: 80% of its interior (aligner edges are loose, so `edge` s at each
+    end are skipped) sits `margin` dB under the voice. (Requiring every frame to, at 30 dB, stitched almost nothing.)"""
+    if g1 - g0 <= 2 * edge + 0.1: return True
+    return float(np.percentile(frame_db(x16[int((g0 + edge) * SR16): int((g1 - edge) * SR16)]), 80)) <= voice_db - margin
+
+
+class FinalScreen:
+    """The content filter again at training time, against whatever lists are current then (they were regenerated twice
+    while this data was being built): the recording is on blocked_recordings.txt or blocked by any transcript screen,
+    its title is blocked, or the row's own script matches the title filter's terms or the transcript terms."""
+
+    def __init__(self, fused: Path = Path(r"D:\t2a\fused")):
+        self.recs = {l.strip() for l in open(fused / "blocked_recordings.txt", encoding="utf-8") if l.strip()} \
+            if (fused / "blocked_recordings.txt").exists() else set()
+        for f in sorted(fused.glob("transcript_screen*.jsonl")):
+            self.recs |= {r["rec"] for r in map(json.loads, open(f, encoding="utf-8")) if r.get("blocked")}
+        self.dropped = 0
+
+    def __call__(self, uid: str, text: str) -> bool:
+        """True = keep."""
+        rec, t = re.sub(r"_\d+(_x\d+)?$", "", uid), (text or "").lower()
+        bad = rec in self.recs or blocked_title(rec) or BLOCK.search(t) or TERMS.search(t) or AGES.search(t)
+        self.dropped += bool(bad)
+        return not bad
+
+
+def pause_tag(g: float) -> str: return f"[pause {max(0.5, round(g * 2) / 2):.1f}s]"
+
+
+def init_deepfilter():
+    """DeepFilterNet3. Its logger shells out to git for a commit hash, which does not exist on the server."""
+    import df.logger, df.utils
+    df.utils.get_commit_hash = df.logger.get_commit_hash = lambda: None
+    from df.enhance import enhance, init_df
+    model, state, _ = init_df(log_level="ERROR", log_file=None)
+    return model, state, enhance
+
+
+def decode48(path: str) -> np.ndarray:
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(SR48), "-"],
+                         capture_output=True, check=True, timeout=900).stdout
+    return np.frombuffer(out, dtype=np.float32).copy()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--manifest", type=Path, required=True, help="aoxo/t2a-speech-v2 manifests/speech_windows_v2.jsonl")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--exclude", type=Path, nargs="*",
+                    default=[p for p in [Path(r"D:\t2a\fused\blocked_speech_uids.txt")] if p.exists()])
+    ap.add_argument("--transcript-screen", type=Path, nargs="*",
+                    default=[p for p in [Path(r"D:\t2a\fused\transcript_screen.jsonl")] if p.exists()])
+    ap.add_argument("--hours", type=float, default=300.0, help="raw window hours to process, half per corpus")
+    ap.add_argument("--creator-cap-h", type=float, default=1.0)
+    ap.add_argument("--creators", default="", help="only these creators, no caps (reference picking)")
+    ap.add_argument("--keep-audio", action="store_true", help="also write each kept window's cleaned 24 kHz wav")
+    ap.add_argument("--min-clean-vnr", type=float, default=35.0)
+    ap.add_argument("--max-voice-drop", type=float, default=6.0, help="dB the enhancer may take off the voice's p95")
+    ap.add_argument("--atten-lim", type=float, default=30.0,
+                    help="DeepFilterNet attenuation limit dB (0 = none). Unlimited, it wiped ~10%% of phrases: whisper WER "
+                         "0.17 -> 0.51, spoken 0.11 -> 0.35; at 30 dB 0.19 / 0.11 (denoise_whisper_check.py, 50 phrases)")
+    ap.add_argument("--min-s", type=float, default=2.0)
+    ap.add_argument("--max-span-s", type=float, default=40.0)
+    ap.add_argument("--max-gap-s", type=float, default=6.0)
+    ap.add_argument("--max-words", type=int, default=110)
+    ap.add_argument("--mel-hours", type=float, default=60.0, help="stop storing flow mels after this many hours")
+    ap.add_argument("--shard-rows", type=int, default=3000)
+    ap.add_argument("--prefetch", type=int, default=4)
+    ap.add_argument("--dl-workers", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--vram-gb", type=float, default=6.0, help="cap this process's CUDA memory: uncapped, its cache grew to 15 GB")
+    a = ap.parse_args()
+    if a.vram_gb: torch.cuda.set_per_process_memory_fraction(a.vram_gb * 2**30 / torch.cuda.get_device_properties(0).total_memory)
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    from huggingface_hub import hf_hub_download
+    a.out.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(a.seed)
+
+    # ---- content filter + selection ----
+    drop_uids = {u.strip() for f in a.exclude for u in open(f, encoding="utf-8") if u.strip()}
+    blocked_recs = {r["rec"] for f in a.transcript_screen for r in map(json.loads, open(f, encoding="utf-8")) if r.get("blocked")}
+    only = set(filter(None, a.creators.split(",")))
+    by_rec: dict[tuple, list] = defaultdict(list); why = Counter()
+    for l in a.manifest.open(encoding="utf-8"):
+        r = json.loads(l); text = (r.get("text") or "").lower()
+        if only and r["creator"] not in only: continue
+        if not only and r["creator"] in HOLD_OUT: why["held-out A/B creator"] += 1; continue
+        if blocked_title(r["source"]): why["blocked title"] += 1; continue
+        if r["source"] in blocked_recs: why["transcript screen"] += 1; continue
+        if TERMS.search(text) or AGES.search(text): why["script terms"] += 1; continue
+        if r["uid"] in drop_uids: why["exclude list"] += 1; continue
+        by_rec[(r["repo"], r["source"])].append(r)
+    log(f"content filter dropped {dict(why)}; {sum(map(len, by_rec.values()))} windows in {len(by_rec)} recordings remain")
+    recs = sorted(by_rec); rng.shuffle(recs)
+    if not only:                                    # creator-capped, corpus-balanced sample in random order
+        per_repo, per_creator, picked = Counter(), Counter(), []
+        repos = sorted({k[0] for k in recs})
+        for k in recs:
+            h = sum(w["dur"] for w in by_rec[k]) / 3600; c = by_rec[k][0]["creator"]
+            if per_repo[k[0]] + h > a.hours / len(repos) or per_creator[c] + h > a.creator_cap_h: continue
+            picked.append(k); per_repo[k[0]] += h; per_creator[c] += h
+        recs = picked
+        log(f"selected {len(recs)} recordings, {dict((r, round(v)) for r, v in per_repo.items())} h, {len(per_creator)} creators")
+    done_path = a.out / "done_recordings.txt"
+    done = set(done_path.read_text(encoding="utf-8").split("\n")) if done_path.exists() else set()
+    todo = [k for k in recs if f"{k[0]}|{k[1]}" not in done]
+    log(f"{len(todo)} recordings to do")
+
+    # ---- models ----
+    from chatterbox.tts import ChatterboxTTS
+    from chatterbox.models.s3gen.utils.mel import mel_spectrogram
+    tts = ChatterboxTTS.from_pretrained("cuda")
+    del tts.t3; torch.cuda.empty_cache()
+    tok, ve, campp = tts.s3gen.tokenizer, tts.ve, tts.s3gen.speaker_encoder
+    dfm, dfs, enhance = init_deepfilter()
+    import torchaudio.functional as AF
+
+    def clean48(x48: np.ndarray) -> np.ndarray:
+        """DeepFilterNet3 over the audio in 60 s pieces, 1 s crossfades."""
+        L, step, ov = len(x48), 60 * SR48, SR48
+        out = np.zeros(L, np.float32); wsum = np.zeros(L, np.float32)
+        for s in range(0, L, step):
+            a0, b0 = max(0, s - ov), min(L, s + step + ov)
+            y = enhance(dfm, dfs, torch.from_numpy(x48[a0:b0])[None],
+                        atten_lim_db=a.atten_lim or None).squeeze(0).float().cpu().numpy()
+            w = np.ones(b0 - a0, np.float32)
+            if a0 > 0: w[:ov] = np.linspace(0, 1, ov)
+            if b0 < L: w[-ov:] = np.linspace(1, 0, ov)
+            out[a0:b0] += y[: b0 - a0] * w; wsum[a0:b0] += w
+        return out / np.maximum(wsum, 1e-6)
+
+    def rs(x: np.ndarray, sr: int) -> np.ndarray:
+        return AF.resample(torch.from_numpy(x).cuda(), SR48, sr).cpu().numpy()
+
+    # ---- network + decode ahead of the GPU ----
+    q: queue.Queue = queue.Queue(maxsize=a.prefetch)
+    it, lock = iter(todo), threading.Lock()
+    dl = a.out / "dl"
+
+    def downloader():
+        while True:
+            with lock: k = next(it, None)
+            if k is None: q.put(None); return
+            for i in range(4):
+                try:
+                    p = hf_hub_download(k[0], k[1], repo_type="dataset", local_dir=str(dl))
+                    try: x = decode48(p)
+                    finally:
+                        try: os.remove(p)
+                        except OSError: pass
+                    q.put((k, x)); break
+                except Exception as e:
+                    if i == 3: log(f"  failed {k[1]}: {type(e).__name__} {str(e)[:100]}"); q.put((k, None))
+                    else: time.sleep(10 * 2 ** i)
+    for _ in range(a.dl_workers): threading.Thread(target=downloader, daemon=True).start()
+
+    stats_f = (a.out / "window_stats.jsonl").open("a", encoding="utf-8")
+    audio_dir = a.out / "audio"
+    if a.keep_audio: audio_dir.mkdir(exist_ok=True)
+    rows, pending = [], []
+    shard_i = len(list(a.out.glob("shard_*.pt")))
+    mel_s = sum(json.loads(l).get("mel_s", 0) for l in open(a.out / "shards.jsonl")) if (a.out / "shards.jsonl").exists() else 0.0
+    tot = Counter(); t0 = time.time(); n_done = 0; finished = 0
+
+    def flush(final=False):
+        nonlocal rows, shard_i
+        if not rows or (len(rows) < a.shard_rows and not final): return
+        p = a.out / f"shard_{shard_i:05d}.pt"; torch.save(rows, p)
+        with (a.out / "shards.jsonl").open("a") as fh:
+            fh.write(json.dumps({"shard": p.name, "rows": len(rows), "mel_s": round(sum(r["dur"] for r in rows if r.get("mel") is not None), 1)}) + "\n")
+        with done_path.open("a", encoding="utf-8") as fh: fh.write("".join(k + "\n" for k in pending))
+        pending.clear(); rows, shard_i = [], shard_i + 1
+        log(f"  wrote {p.name}")
+
+    @torch.no_grad()
+    def tokens_of(wavs16: list[np.ndarray]) -> list[torch.Tensor]:
+        out = []
+        for b in range(0, len(wavs16), 16):
+            st, sl = tok.forward(wavs16[b:b + 16])
+            out += [st[i, :sl[i]].cpu() for i in range(len(sl))]
+        return out
+
+    while finished < a.dl_workers:
+        item = q.get()
+        if item is None: finished += 1; continue
+        (repo, src), x48 = item
+        pending.append(f"{repo}|{src}"); n_done += 1
+        if x48 is None: continue
+        try:
+            ws = sorted(by_rec[(repo, src)], key=lambda w: w["start"])
+            dur = len(x48) / SR48
+            # clean only what the windows (and their prompts) need
+            spans = sorted((max(0.0, (w["prompt_start"] if w.get("prompt_start") is not None else w["start"]) - 0.5),
+                            min(dur, w["end"] + 2.5)) for w in ws)
+            regions = []
+            for s, e in spans:
+                if regions and s <= regions[-1][1] + 6.5: regions[-1][1] = max(regions[-1][1], e)
+                else: regions.append([s, e])
+            c48 = np.zeros_like(x48)
+            for s, e in regions:
+                c48[int(s * SR48): int(e * SR48)] = clean48(x48[int(s * SR48): int(e * SR48)])
+            raw16, c16, c24 = rs(x48, SR16), rs(c48, SR16), rs(c48, SR24)
+            del x48, c48
+            # ---- per-window noise scores ----
+            st = []
+            for w in ws:
+                rv, rf = level_stats(raw16, w["start"], w["end"]); cv, cf = level_stats(c16, w["start"], w["end"])
+                keep = (cv - cf) >= a.min_clean_vnr and (rv - cv) <= a.max_voice_drop and w["end"] <= dur
+                st.append({"uid": w["uid"], "creator": w["creator"], "repo": repo, "dur": w["dur"], "raw_vnr": round(rv - rf, 1),
+                           "clean_vnr": round(cv - cf, 1), "raw_floor": round(rf, 1), "voice": round(cv, 1),
+                           "voice_drop": round(rv - cv, 1), "keep": bool(keep)})
+                tot["windows"] += 1; tot["kept"] += keep; tot["kept_s"] += w["dur"] * keep; tot["raw_s"] += w["dur"]
+            for s in st: stats_f.write(json.dumps(s) + "\n")
+            stats_f.flush()
+            kept = [(w, s) for w, s in zip(ws, st) if s["keep"]]
+            if not kept: continue
+            # ---- flow rows: one per kept window ----
+            seg16, seg24 = [], []
+            for w, s in kept:
+                n = int((w["end"] - w["start"]) * SR16) // TOK16
+                a16, a24 = int(w["start"] * SR16), int(w["start"] * SR24)
+                seg16.append(c16[a16: a16 + n * TOK16]); seg24.append(c24[a24: a24 + n * TOK24])
+            wtok = tokens_of(seg16)
+            with torch.no_grad():                       # one at a time: a padded batch pools the padding into the x-vector
+                xv = [campp.inference([torch.from_numpy(x).cuda()]).squeeze(0).cpu() for x in seg16]
+            for i, (w, s) in enumerate(kept):
+                if a.keep_audio:
+                    import soundfile as sf
+                    sf.write(audio_dir / f"{w['uid'].replace('/', '__')}.wav", seg24[i], SR24)
+                mel = None
+                if mel_s < a.mel_hours * 3600:
+                    with torch.no_grad():
+                        mel = mel_spectrogram(torch.from_numpy(seg24[i]).cuda()[None]).squeeze(0).cpu()   # (80, 2n)
+                    n = min(len(wtok[i]), mel.shape[1] // 2); mel = mel[:, : 2 * n].half(); wtok[i] = wtok[i][:n]
+                    mel_s += w["dur"]
+                rows.append({"kind": "win", "uid": w["uid"], "creator": w["creator"], "repo": repo, "dur": w["dur"],
+                             "text": w["text"], "speech": wtok[i].to(torch.int16), "mel": mel,
+                             "xvec": xv[i].half(), "clean_vnr": s["clean_vnr"], "raw_vnr": s["raw_vnr"]})
+            # ---- T3 rows: stitched spans of consecutive clean windows ----
+            idx = {w["uid"]: j for j, w in enumerate(ws)}
+            chains, cur, target = [], [], 0.0
+            for w, s in kept:
+                if cur:
+                    pw, ps = cur[-1]; g = w["start"] - pw["end"]
+                    why_not = ("not adjacent" if idx[w["uid"]] != idx[pw["uid"]] + 1 else "gap too long" if not 0 <= g <= a.max_gap_s
+                               else "target reached" if w["end"] - cur[0][0]["start"] > target
+                               else "too many words" if sum(len(x["text"].split()) for x, _ in cur) + len(w["text"].split()) > a.max_words
+                               else "gap not quiet" if not gap_quiet(c16, pw["end"], w["start"], max(ps["voice"], s["voice"])) else "")
+                    tot["stitch: " + (why_not or "joined")] += 1
+                    if not why_not: cur.append((w, s)); continue
+                    chains.append(cur)
+                cur, target = [(w, s)], rng.uniform(a.min_s, a.max_span_s)
+            if cur: chains.append(cur)
+            pieces, owners = [], []
+            for ci, ch in enumerate(chains):
+                for j, (w, _) in enumerate(ch):
+                    e = ch[j + 1][0]["start"] if j + 1 < len(ch) else w["end"]
+                    n = int((e - w["start"]) * SR16) // TOK16
+                    pieces.append(c16[int(w["start"] * SR16): int(w["start"] * SR16) + n * TOK16]); owners.append(ci)
+            ptok = tokens_of(pieces)
+            span_wavs, prompts, prompt_of = [], [], {}
+            for ci, ch in enumerate(chains):
+                s0, s1 = ch[0][0]["start"], ch[-1][0]["end"]
+                span_wavs.append(c16[int(s0 * SR16): int(s1 * SR16)])
+                if s0 >= 4.0:
+                    prompt_of[ci] = len(prompts); prompts.append(c16[int((s0 - 4.0) * SR16): int(s0 * SR16)])
+            prtok = tokens_of(prompts) if prompts else []
+            with torch.no_grad():
+                spk = np.asarray(ve.embeds_from_wavs(span_wavs, sample_rate=SR16))
+            for ci, ch in enumerate(chains):
+                parts = [ch[0][0]["text"].strip()]
+                for (pw, _), (w, _) in zip(ch, ch[1:]):
+                    g = w["start"] - pw["end"]
+                    if g >= 0.7: parts.append(pause_tag(g))
+                    parts.append(w["text"].strip())
+                speech = torch.cat([t for t, o in zip(ptok, owners) if o == ci])
+                rows.append({"kind": "span", "uid": ch[0][0]["uid"] + f"_x{len(ch)}", "creator": ch[0][0]["creator"], "repo": repo,
+                             "dur": round(ch[-1][0]["end"] - ch[0][0]["start"], 3), "n_windows": len(ch), "text": " ".join(parts),
+                             "speech": speech.to(torch.int16),
+                             "prompt": prtok[prompt_of[ci]].to(torch.int16) if ci in prompt_of else None,
+                             "spk": torch.from_numpy(spk[ci]).half(),
+                             "clean_vnr": float(np.median([s["clean_vnr"] for _, s in ch]))})
+                tot["spans"] += 1; tot["span_s"] += rows[-1]["dur"]
+        except torch.OutOfMemoryError:
+            torch.cuda.empty_cache(); log(f"  OOM on {src}; skipped")
+        except Exception as e:
+            log(f"  {src}: {type(e).__name__} {str(e)[:160]}")
+        flush()
+        if n_done % 20 == 0:
+            el = time.time() - t0
+            log(f"{n_done}/{len(todo)} recordings | windows kept {tot['kept']}/{tot['windows']} "
+                f"({tot['kept_s'] / 3600:.1f} of {tot['raw_s'] / 3600:.1f} h) | spans {tot['spans']} ({tot['span_s'] / 3600:.1f} h) | "
+                f"mel {mel_s / 3600:.1f} h | {n_done / el * 3600:.0f} rec/h, ETA {(len(todo) - n_done) * el / n_done / 3600:.1f} h | "
+                + ", ".join(f"{k[8:]} {v}" for k, v in sorted(tot.items()) if k.startswith("stitch: ")))
+    flush(final=True)
+    log(f"CLEAN_DONE {dict(tot)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
