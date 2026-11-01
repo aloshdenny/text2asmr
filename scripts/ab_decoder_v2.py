@@ -40,7 +40,7 @@ _norm = lambda s: re.findall(r"[a-z']+", s.lower())
 
 
 def wer(ref, hyp):
-    r, h = _norm(ref), _norm(hyp); d = list(range(len(h) + 1))
+    r, h = _norm(re.sub(r"\[[^\]]*\]", " ", ref)), _norm(hyp); d = list(range(len(h) + 1))     # tags are not words
     for i, x in enumerate(r, 1):
         p, d[0] = d[0], i
         for j, y in enumerate(h, 1): p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (x != y))
@@ -54,6 +54,7 @@ def main() -> int:
     ap.add_argument("--flow", nargs="+", default=[], help="name=flow.safetensors; 'base' (Chatterbox's own) is always included")
     ap.add_argument("--adapter", default="aoxo/text2asmr-t3-v2", help="T3 adapter (HF repo or local dir) for all takes")
     ap.add_argument("--takes", type=int, default=3)
+    ap.add_argument("--max-new-tokens", type=int, default=520, help="T3 cap (520 = 20.8 s; 1050 for 40 s lines)")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args()
     import librosa, soundfile as sf
@@ -86,7 +87,7 @@ def main() -> int:
         for k in range(a.takes):
             torch.manual_seed(1000 * k + 7)
             with torch.inference_mode():
-                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=520, temperature=0.65, cfg_weight=0.3,
+                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=a.max_new_tokens, temperature=0.65, cfg_weight=0.3,
                                         repetition_penalty=1.2, min_p=0.05, top_p=1.0)[0]
                 st = drop_invalid_tokens(st); st = st[st < 6561].to(model.device)
             for name, sd in flows.items():

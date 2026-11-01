@@ -62,6 +62,7 @@ def main() -> int:
     ap.add_argument("--max-text", type=int, default=MAX_TEXT)
     ap.add_argument("--warmup", type=int, default=300)
     ap.add_argument("--vram-gb", type=float, default=0, help="cap this process's CUDA memory (the card is shared)")
+    ap.add_argument("--grad-ckpt", action="store_true", help="gradient checkpointing: 40 s windows (~1,700 positions) do not fit without it")
     a = ap.parse_args()
     if a.vram_gb: torch.cuda.set_per_process_memory_fraction(a.vram_gb * 2**30 / torch.cuda.get_device_properties(0).total_memory)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -119,6 +120,9 @@ def main() -> int:
                 "speaker_emb": torch.stack([r["spk"] for r in rs]), "prompt": torch.stack([r["prompt"] for r in rs])}
 
     ft = ChatterboxFinetuner(backbone, lora_r=a.lora_r, lora_alpha=2 * a.lora_r, lr=a.lr, warmup=a.warmup)
+    if a.grad_ckpt:
+        ft.t3.tfmr.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        ft.t3.tfmr.config.use_cache = False
     if a.init_adapter:
         from huggingface_hub import snapshot_download
         p = Path(a.init_adapter)
@@ -166,9 +170,9 @@ def main() -> int:
             step += 1
             if step % 50 == 0:
                 log(f"step {step}/{total} loss {sum(run) / max(1, len(run)):.4f} ({(time.time() - t0) / 60:.0f} min, "
-                    f"oom skips {ft.oom_skips})"); run = []
+                    f"oom skips {ft.oom_skips}, {torch.cuda.max_memory_allocated() / 2**30:.1f} GB peak)"); run = []
             if step % a.eval_every == 0:
-                el = evaluate(); log(f"EVAL step {step} held-out-creator loss {el:.4f}")
+                el = evaluate(); log(f"EVAL step {step} held-out-creator loss {el:.4f} (oom skips so far {ft.oom_skips})")
                 if el < best: best = el; ft.save(a.out / "best", step)
             if step % a.save_every == 0: ft.save(last, step)
     ft.save(last, step)
