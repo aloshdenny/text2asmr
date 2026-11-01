@@ -84,14 +84,15 @@ def build_rows(a) -> dict[str, list[dict]]:
     for d in a.clips:
         for f in glob.glob(str(d / "pool_*" / "clips" / "*.mp3")): files.setdefault(Path(f).stem, f)
     drop = {u.strip() for f in a.exclude for u in open(f, encoding="utf-8") if u.strip()}
-    fused = {u: p for u, p in ((json.loads(l)["uid"], json.loads(l)["probs"]) for l in open(a.fused, encoding="utf-8")) if u not in drop}
+    dropped = lambda u: u in drop or rec_of(u) in drop      # a list may name uids or whole recordings
+    fused = {u: p for u, p in ((json.loads(l)["uid"], json.loads(l)["probs"]) for l in open(a.fused, encoding="utf-8")) if not dropped(u)}
     # people: one vote per person per clip, over that person's menu
     votes: dict[str, dict[str, tuple[set, set]]] = defaultdict(dict)
     for f in a.humans:
         crowd_file = "crowd" in f.name
         for l in open(f, encoding="utf-8"):
             r = json.loads(l)
-            if not r.get("uid") or r.get("skipped") or r["uid"] in drop: continue
+            if not r.get("uid") or r.get("skipped") or dropped(r["uid"]): continue
             who = r.get("who") or f.stem
             menu = set(r.get("menu") or (LABELS if crowd_file or who.startswith("crowd:") else OLD_MENU))
             votes[r["uid"]][who] = (set(r["labels"]) & set(LABELS), menu)
@@ -112,7 +113,7 @@ def build_rows(a) -> dict[str, list[dict]]:
     full = np.ones(len(LABELS), np.float32)
     for l in (l for f in a.trigger_manifest for l in open(f, encoding="utf-8")):
         r = json.loads(l)
-        if (r.get("info") or {}).get("tier") != 3 or r["uid"] not in fused or rec_of(r["uid"]) in held or r["uid"] in drop: continue
+        if (r.get("info") or {}).get("tier") != 3 or r["uid"] not in fused or rec_of(r["uid"]) in held or dropped(r["uid"]): continue
         rows["trigger"].append({"uid": r["uid"], "path": r["path"], "y": np.array([fused[r["uid"]][c] for c in LABELS], np.float32),
                                 "m": full, "w": 1.0})
     trig = {x["uid"] for x in rows["trigger"]}
@@ -138,7 +139,7 @@ def main() -> int:
     ap.add_argument("--eval-only", action="store_true",
                     help="score --init (a v8 dir with head.pt) on today's val/test people and the external clips; no training")
     ap.add_argument("--external", type=Path, default=None, help="human-labelled trigger clips (clips.json) for the final check")
-    ap.add_argument("--exclude", type=Path, nargs="*", default=[], help="uid lists never to train or evaluate on (content_filter.py)")
+    ap.add_argument("--exclude", type=Path, nargs="*", default=[], help="uid or recording lists never to train or evaluate on (content_filter.py's blocked_uids / blocked_recordings)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--init-head", action="store_true", help="warm-start the head too (--init is a v8 dir with head.pt)")
     ap.add_argument("--save-preds", action="store_true", help="--eval-only: also write preds_<split>.npz (uids, P, Y, M) for paired comparisons")
