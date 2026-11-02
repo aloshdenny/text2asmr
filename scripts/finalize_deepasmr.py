@@ -3,11 +3,14 @@
 aoxo/t2a-base-ds and T3 training rows with inline pause tags.
 
 Delivery (one ontology_v2 vocal leaf per window, from two cheap acoustic measures):
-  whispering     voiced_frac < --whisper-max   (aperiodic speech; the autocorrelation voicing of ingest_deepasmr.py)
-  soft_speech    voiced, and voice_db < --soft-max-db (quiet, close-mic soft-spoken delivery)
-  normal_speech  voiced and louder
-Thresholds are chosen against DeepASMR's own episode titles ("Whisper", "Soft Spoken"): see the `delivery` block this
-writes into summary.json.
+  whispering     voiced_frac < --whisper-max (aperiodic speech; the autocorrelation voicing of ingest_deepasmr.py, which
+                 tracks voicing.py's pYIN at r = 0.74 on 300 utterances)
+  normal_speech  voiced, and voice_db >= the speaker's median voiced voice_db + --normal-above-db (projected for this
+                 channel's mic gain)
+  soft_speech    the other voiced windows
+0.45 splits DeepASMR's own titles: "Whisper" episodes have median voiced_frac 0.28, "Soft Spoken" ones p10 0.56.
+Absolute level does not separate soft from normal here ("Soft Spoken" episodes are louder than the rest: gain differs
+by channel), so loudness is taken relative to each speaker. Agreement with the titles goes into summary.json.
 
 T3 rows ("pack"): consecutive kept utterances of one episode packed to a target length drawn from [--min-s, --max-s]
 (<= 20 s, T2A v1's window). DeepASMR ships utterances cut tight (median lead / tail silence 0 s) and without their
@@ -70,9 +73,9 @@ def tag_internal(text: str, gaps: list, min_gap: float) -> str | None:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def delivery(r, whisper_max, soft_max_db):
+def delivery(r, whisper_max, normal_from_db):
     if r["voiced_frac"] < whisper_max: return "whispering"
-    return "soft_speech" if r["voice_db"] < soft_max_db else "normal_speech"
+    return "normal_speech" if r["voice_db"] >= normal_from_db else "soft_speech"
 
 
 def main() -> int:
@@ -81,8 +84,8 @@ def main() -> int:
     ap.add_argument("--screen", type=Path, required=True, help="screen_deepasmr.py output: only its kept utterances go on "
                     "(the ingest may have read a broader screen); its per-episode counts go into screen_episodes.jsonl")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--whisper-max", type=float, default=0.35)
-    ap.add_argument("--soft-max-db", type=float, default=-26.0)
+    ap.add_argument("--whisper-max", type=float, default=0.45)
+    ap.add_argument("--normal-above-db", type=float, default=6.0)
     ap.add_argument("--min-s", type=float, default=2.0)
     ap.add_argument("--max-s", type=float, default=20.0)
     ap.add_argument("--min-gap", type=float, default=0.7)
@@ -122,13 +125,18 @@ def main() -> int:
     title_cls = lambda ep: ("whisper" if re.search(r"whisper", ep, re.I) and not re.search(r"soft|spoken|no.?whisper", ep, re.I)
                             else "soft" if re.search(r"soft.?spoken", ep, re.I) and not re.search(r"whisper", ep, re.I) else None)
     agree = defaultdict(Counter)
+    med = defaultdict(list)
     for r in U.values():
-        r["delivery"] = delivery(r, a.whisper_max, a.soft_max_db)
+        if r["voiced_frac"] >= a.whisper_max: med[r["speaker"]].append(r["voice_db"])
+    normal_from = {k: float(np.median(v)) + a.normal_above_db for k, v in med.items()}
+    for r in U.values():
+        r["delivery"] = delivery(r, a.whisper_max, normal_from.get(r["speaker"], 99.0))
         t = title_cls(r["episode"])
         if t: agree[t][r["delivery"]] += 1
     dsum = {"method": f"whispering if voiced_frac < {a.whisper_max} (normalised-autocorrelation voicing, 70-400 Hz, "
-                      f"speech frames within 30 dB of the p95 level); else soft_speech if voice_db (p95 20 ms frame level, "
-                      f"dBFS) < {a.soft_max_db}; else normal_speech",
+                      f"speech frames within 30 dB of the p95 level); else normal_speech if voice_db (p95 20 ms frame level) "
+                      f">= the speaker's median voiced voice_db + {a.normal_above_db} dB; else soft_speech",
+            "normal_from_db": {k: round(v, 1) for k, v in normal_from.items()},
             "counts_h": {k: round(sum(r["dur"] for r in U.values() if r["delivery"] == k) / 3600, 1) for k in LEGACY},
             "by_title": {k: dict(v) for k, v in agree.items()}}
     print(json.dumps(dsum, indent=1))
@@ -137,7 +145,7 @@ def main() -> int:
     with open(a.out / "manifest.jsonl", "w", encoding="utf-8") as fh:
         for r in sorted(U.values(), key=lambda r: r["idx"]):
             fh.write(json.dumps({
-                "path": r["path"], "source": "Leying/DeepASMR-dataset", "speaker": r["speaker"], "lang": r["lang"],
+                "path": r["path"], "source": "Leying/DeepASMR-dataset", "source_id": r["src_path"], "speaker": r["speaker"], "lang": r["lang"],
                 "text": r["text"], "ontology_ids": [r["delivery"]], "legacy_labels": [LEGACY[r["delivery"]]], "licence": LICENCE,
                 "uid": r["uid"], "episode": r["episode"], "src_path": r["src_path"], "dur": r["dur"],
                 "voiced_frac": r["voiced_frac"], "voice_db": r["voice_db"], "vnr_db": r["vnr_db"],
