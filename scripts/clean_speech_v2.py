@@ -94,6 +94,37 @@ class FinalScreen:
         return not bad
 
 
+def edge(x16: np.ndarray, t: float, voice_db: float, side: str, need: float = 0.3, slack: float = 0.4,
+         keep: float = 0.2) -> float | None:
+    """Where a span may begin (side "start", t = first word's aligned start) or end ("end", t = last word's aligned
+    end): `keep` s into a real pause of at least `need` s, quiet = 25 dB under the voice. Up to `slack` s of sound
+    between the aligned time and the pause belongs to the word (the aligner starts words late and ends them early:
+    a word's head, its decay, a released consonant). None = no pause there: the window sits mid-flow, and a span
+    that begins or ends on it teaches the model to open on a half-syllable and stop before its last word fades --
+    the T2A v1/v2 adapters did both (72% of their windows ended at voice level); base Chatterbox, trained on whole
+    utterances, did neither."""
+    h = int(0.02 * SR16)
+    lo, hi = (t - slack - need - 0.1, t + 0.06) if side == "start" else (t - 0.06, t + slack + need + 0.1)
+    a0, b0 = max(0, int(lo * SR16)), min(len(x16), int(hi * SR16))
+    n = (b0 - a0) // h
+    if n < 5: return None
+    db = 10 * np.log10((x16[a0: a0 + n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+    quiet = db < voice_db - 25
+    order = range(n - 1, -1, -1) if side == "start" else range(n)
+    sound = run = 0
+    for i in order:
+        if quiet[i]:
+            run += 1
+            if run * 0.02 >= need:
+                inner = (i + run) * 0.02 if side == "start" else (i - run + 1) * 0.02   # pause edge next to the word
+                return a0 / SR16 + (inner - keep if side == "start" else inner + keep)
+        else:
+            if run: sound += run; run = 0                # a short dip inside the word's sound
+            sound += 1
+            if sound * 0.02 > slack + 0.06: return None
+    return None
+
+
 def pause_tag(g: float) -> str: return f"[pause {max(0.5, round(g * 2) / 2):.1f}s]"
 
 
@@ -135,6 +166,9 @@ def main() -> int:
     ap.add_argument("--max-words", type=int, default=110)
     ap.add_argument("--mel-hours", type=float, default=60.0, help="stop storing flow mels after this many hours")
     ap.add_argument("--shard-rows", type=int, default=3000)
+    ap.add_argument("--pause-edges", action="store_true",
+                    help="spans start and end inside a real pause (edge()): no half-syllable openings or clipped endings")
+    ap.add_argument("--spans-only", action="store_true", help="skip the per-window flow rows (S3Gen data)")
     ap.add_argument("--prefetch", type=int, default=4)
     ap.add_argument("--dl-workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
@@ -260,7 +294,7 @@ def main() -> int:
             ws = sorted(by_rec[(repo, src)], key=lambda w: w["start"])
             dur = len(x48) / SR48
             # clean only what the windows (and their prompts) need
-            spans = sorted((max(0.0, (w["prompt_start"] if w.get("prompt_start") is not None else w["start"]) - 0.5),
+            spans = sorted((max(0.0, (w["prompt_start"] if w.get("prompt_start") is not None else w["start"]) - 1.2),
                             min(dur, w["end"] + 2.5)) for w in ws)
             regions = []
             for s, e in spans:
@@ -286,14 +320,16 @@ def main() -> int:
             if not kept: pending.append(f"{repo}|{src}"); continue
             # ---- flow rows: one per kept window ----
             seg16, seg24 = [], []
-            for w, s in kept:
+            if a.spans_only: kept_w = []
+            else: kept_w = kept
+            for w, s in kept_w:
                 n = int((w["end"] - w["start"]) * SR16) // TOK16
                 a16, a24 = int(w["start"] * SR16), int(w["start"] * SR24)
                 seg16.append(c16[a16: a16 + n * TOK16]); seg24.append(c24[a24: a24 + n * TOK24])
-            wtok = tokens_of(seg16)
+            wtok = tokens_of(seg16) if seg16 else []
             with torch.no_grad():                       # one at a time: a padded batch pools the padding into the x-vector
                 xv = [campp.inference([torch.from_numpy(x).cuda()]).squeeze(0).cpu() for x in seg16]
-            for i, (w, s) in enumerate(kept):
+            for i, (w, s) in enumerate(kept_w):
                 if a.keep_audio:
                     import soundfile as sf
                     sf.write(audio_dir / f"{w['uid'].replace('/', '__')}.wav", seg24[i], SR24)
@@ -308,6 +344,11 @@ def main() -> int:
                              "xvec": xv[i].half(), "clean_vnr": s["clean_vnr"], "raw_vnr": s["raw_vnr"]})
             # ---- T3 rows: stitched spans of consecutive clean windows ----
             idx = {w["uid"]: j for j, w in enumerate(ws)}
+            # where a span may start / end: in a real pause before its first word / after its last (None = mid-flow)
+            e0 = {w["uid"]: edge(c16, w["start"], s["voice"], "start") for w, s in kept} if a.pause_edges else {}
+            e1 = {w["uid"]: edge(c16, w["end"], s["voice"], "end") for w, s in kept} if a.pause_edges else {}
+            beg = lambda w: e0[w["uid"]] if a.pause_edges else w["start"]
+            fin = lambda w: e1[w["uid"]] if a.pause_edges else w["end"]
             chains, cur, target = [], [], 0.0
             for w, s in kept:
                 if cur:
@@ -316,21 +357,36 @@ def main() -> int:
                                else "target reached" if w["end"] - cur[0][0]["start"] > target
                                else "too many words" if sum(len(x["text"].split()) for x, _ in cur) + len(w["text"].split()) > a.max_words
                                else "gap not quiet" if not gap_quiet(c16, pw["end"], w["start"], max(ps["voice"], s["voice"])) else "")
+                    if why_not in ("target reached", "too many words") and a.pause_edges and (fin(pw) is None or beg(w) is None) \
+                            and w["end"] - cur[0][0]["start"] <= a.max_span_s:
+                        why_not = ""                    # no pause to break at here: run on to one (within --max-span-s)
                     tot["stitch: " + (why_not or "joined")] += 1
                     if not why_not: cur.append((w, s)); continue
                     chains.append(cur)
                 cur, target = [(w, s)], rng.uniform(a.min_s, a.max_span_s)
             if cur: chains.append(cur)
+            if a.pause_edges:                           # a span begins and ends in a pause: trim it back to windows that do
+                trimmed = []
+                for ch in chains:
+                    i, j = 0, len(ch)
+                    while i < j and beg(ch[i][0]) is None: i += 1
+                    while j > i and fin(ch[j - 1][0]) is None: j -= 1
+                    tot["edge: windows dropped"] += len(ch) - (j - i)
+                    if j > i: trimmed.append(ch[i:j])
+                    else: tot["edge: spans lost"] += 1
+                chains = trimmed
+                if not chains: pending.append(f"{repo}|{src}"); continue      # nothing begins and ends in a pause
             pieces, owners = [], []
             for ci, ch in enumerate(chains):
                 for j, (w, _) in enumerate(ch):
-                    e = ch[j + 1][0]["start"] if j + 1 < len(ch) else w["end"]
-                    n = int((e - w["start"]) * SR16) // TOK16
-                    pieces.append(c16[int(w["start"] * SR16): int(w["start"] * SR16) + n * TOK16]); owners.append(ci)
+                    s_ = beg(w) if j == 0 else w["start"]
+                    e = ch[j + 1][0]["start"] if j + 1 < len(ch) else fin(w)
+                    n = int((e - s_) * SR16) // TOK16
+                    pieces.append(c16[int(s_ * SR16): int(s_ * SR16) + n * TOK16]); owners.append(ci)
             ptok = tokens_of(pieces)
             span_wavs, prompts, prompt_of = [], [], {}
             for ci, ch in enumerate(chains):
-                s0, s1 = ch[0][0]["start"], ch[-1][0]["end"]
+                s0, s1 = beg(ch[0][0]), fin(ch[-1][0])
                 span_wavs.append(c16[int(s0 * SR16): int(s1 * SR16)])
                 if s0 >= 4.0:
                     prompt_of[ci] = len(prompts); prompts.append(c16[int((s0 - 4.0) * SR16): int(s0 * SR16)])
@@ -345,12 +401,16 @@ def main() -> int:
                     parts.append(w["text"].strip())
                 speech = torch.cat([t for t, o in zip(ptok, owners) if o == ci])
                 rows.append({"kind": "span", "uid": ch[0][0]["uid"] + f"_x{len(ch)}", "creator": ch[0][0]["creator"], "repo": repo,
-                             "dur": round(ch[-1][0]["end"] - ch[0][0]["start"], 3), "n_windows": len(ch), "text": " ".join(parts),
+                             "dur": round(fin(ch[-1][0]) - beg(ch[0][0]), 3), "pause_edges": a.pause_edges, "n_windows": len(ch), "text": " ".join(parts),
                              "speech": speech.to(torch.int16),
                              "prompt": prtok[prompt_of[ci]].to(torch.int16) if ci in prompt_of else None,
                              "spk": torch.from_numpy(spk[ci]).half(),
                              "clean_vnr": float(np.median([s["clean_vnr"] for _, s in ch]))})
                 tot["spans"] += 1; tot["span_s"] += rows[-1]["dur"]
+                if a.keep_audio:
+                    import soundfile as sf
+                    s0, s1 = beg(ch[0][0]), fin(ch[-1][0])
+                    sf.write(audio_dir / f"span__{rows[-1]['uid'].replace('/', '__')}.wav", c24[int(s0 * SR24): int(s1 * SR24)], SR24)
             pending.append(f"{repo}|{src}")               # done only once its rows exist
         except torch.OutOfMemoryError:
             torch.cuda.empty_cache(); log(f"  OOM on {src}; skipped")
