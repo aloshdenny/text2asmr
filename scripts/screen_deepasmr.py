@@ -16,7 +16,7 @@ later without rescreening.
 
   python screen_deepasmr.py --meta DeepASMR_metadata.jsonl --out deepasmr_screen.jsonl [--lang english]
 Out rows: {audio, idx, episode, speaker, lang, keep, why, episode_hits}; idx = the utterance's row number in the
-metadata, which is also its row number across the parquet shards (741 rows per shard).
+metadata, which is also its row number across the parquet shards (741 rows per shard to 420, 740 from 421).
 """
 from __future__ import annotations
 import argparse, json, re, sys
