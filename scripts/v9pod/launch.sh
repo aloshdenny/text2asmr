@@ -24,5 +24,5 @@ O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout
 for i in $(seq 1 30); do ssh $O -p "$PORT" root@"$HOST" true 2>/dev/null && break; sleep 5; done
 (cd "$R" && COPYFILE_DISABLE=1 tar czf - --no-mac-metadata --exclude='__pycache__' --exclude='scripts/v9pod/pod.env' text2asmr scripts/*.py scripts/v9pod inference/t2a_v2) | \
   ssh $O -p "$PORT" root@"$HOST" "mkdir -p /workspace/t2a && tar xzf - -C /workspace/t2a"
-ssh $O -p "$PORT" root@"$HOST" "cd /workspace/t2a && nohup bash scripts/v9pod/setup.sh >/dev/null 2>&1 &"
+ssh $O -p "$PORT" root@"$HOST" "cd /workspace/t2a && T2A_MAX_HOURS=${T2A_MAX_HOURS:-9} nohup bash scripts/v9pod/setup.sh >/dev/null 2>&1 &"
 echo "setup started; poll: scripts/v9pod/pod.sh 'tail -3 /workspace/t2a/logs/setup.log'"

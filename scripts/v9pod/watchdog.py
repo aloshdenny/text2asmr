@@ -18,7 +18,7 @@ def say(m): print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
 
 
 def busy() -> bool:
-    out = subprocess.run(["pgrep", "-f", "ingest_deepasmr.py|finalize_deepasmr.py|train_t3_v2.py|upload_v9|setup.sh|uv pip"], capture_output=True, text=True).stdout
+    out = subprocess.run(["pgrep", "-f", "run_all.sh|screen_deepasmr.py|ingest_deepasmr.py|finalize_deepasmr.py|train_t3_v2.py|upload_v9|setup.sh|uv pip"], capture_output=True, text=True).stdout
     return bool(out.strip())
 
 
