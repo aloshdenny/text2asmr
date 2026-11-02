@@ -15,7 +15,7 @@ rm -rf /workspace/work
 UP=
 if [ "${UPLOAD_EVENTS:-1}" = 1 ]; then nohup python upload_hub.py events $B > logs/upload_events.log 2>&1 & UP=$!
 else echo UPLOAD_EVENTS_DONE skipped > logs/upload_events.log; fi
-python fetch_speech.py --out $B --per-tar ${SPEECH_PER_TAR:-10} > logs/speech.log 2>&1
+python fetch_speech.py --out $B --per-tar ${SPEECH_PER_TAR:-20} > logs/speech.log 2>&1
 M="$B/events/manifest.jsonl"; [ -s $B/speech/manifest.jsonl ] && M="$M $B/speech/manifest.jsonl"
 if [ ! -f logs/TRAIN_DONE ]; then
   python train_clap_v9.py --stage base --init laion/clap-htsat-unfused --ontology ontology_v2.json --events $M --out $O \

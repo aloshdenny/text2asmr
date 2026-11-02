@@ -5,7 +5,7 @@ leaf (and --cap-test test rows), screened by content_filter.blocked_title on any
 A path "speech/.../x.tar#member" is a member of a per-shard tar: the tar is downloaded, the members taken are extracted to
 speech/clips/ (the row's path is rewritten to it) and the tar is deleted. split "eval" is the source's test split.
 Clips longer than 10 s are kept; the trainer reads their first 10 s. --per-tar N walks the tars in random order and takes
-at most N rows from each, so a small take (the research server's test + replay slice) downloads few tars."""
+at most N train rows from each, so a small take (the research server's test + replay slice) downloads few tars."""
 import argparse, json, random, sys, tarfile, time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -36,9 +36,8 @@ if a.per_tar:
     tars = list(by); rnd.shuffle(tars); ok = [r for t in tars for r in by[t]]
 cnt = Counter(); take = []; per = Counter()
 for r in ok:
-    t = r["path"].split("#")[0]
-    if a.per_tar and per[t] >= a.per_tar: continue
-    sp = r.get("split", "train"); cap = a.cap if sp == "train" else a.cap_test
+    t = r["path"].split("#")[0]; sp = r.get("split", "train"); cap = a.cap if sp == "train" else a.cap_test
+    if a.per_tar and sp == "train" and per[t] >= a.per_tar: continue      # test speakers sit in a few tars: no cap
     ls = r.get("ontology_ids") or []
     if ls and any(cnt[(sp, l)] < cap for l in ls):
         take.append(r); cnt.update((sp, l) for l in ls); per[t] += 1
