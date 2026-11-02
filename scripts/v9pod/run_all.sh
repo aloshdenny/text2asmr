@@ -9,6 +9,8 @@ exec >> logs/run_all.log 2>&1
 fail() { echo "RUN_ALL_FAILED $1 $(date -u)"; exit 1; }
 echo "=== run_all $(date -u) ==="
 until [ -f logs/setup_DONE ]; do grep -q SETUP_FAILED logs/setup.log 2>/dev/null && fail setup; sleep 10; done
+# ssh shells do not inherit the container env: take the HF token (for the upload) from PID 1, never printed
+export $(tr '\0' '\n' < /proc/1/environ | grep '^HF_TOKEN=')
 export HF_HUB_ENABLE_HF_TRANSFER=1 HF_HUB_DOWNLOAD_TIMEOUT=60 HF_HUB_ETAG_TIMEOUT=60 PYTHONUNBUFFERED=1
 python -c "from huggingface_hub import hf_hub_download as d; d('Leying/DeepASMR-dataset', 'DeepASMR_metadata.jsonl', repo_type='dataset', local_dir='$V/meta')" || fail metadata
 python scripts/screen_deepasmr.py --meta $V/meta/DeepASMR_metadata.jsonl --out $V/screen_final.jsonl || fail screen

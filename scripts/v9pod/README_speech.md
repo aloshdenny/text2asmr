@@ -20,11 +20,11 @@ licence, uid, episode, src_path, dur, voiced_frac, voice_db, vnr_db, pauses, spl
 `split` is `eval` for the two held-out speakers (dust_and_grace_asmr, frivolousfox_asmr), `train` otherwise.
 
 Windows are single DeepASMR utterances of 2-20 s, as released (DeepASMR cuts them tight; no stitched 40 s spans here).
-Filter on `dur` for shorter clips (`dur <= 10` keeps WINDOWS_LE10).
+Filter on `dur` for shorter clips (`dur <= 10` keeps 133,263 of 150,895 windows, 146.9 of 212.0 h).
 
 ### Content screen (before anything was stored)
 
-Run on all ENGLISH_UTTS English utterances (926 episodes) with the 2026-11-01 `content_filter` / `screen_transcripts`
+Run on all 347,906 English utterances (926 episodes) with the 2026-11-01 `content_filter` / `screen_transcripts`
 terms (minor-coded material: BLOCK, TERMS, AGES, PARENT_INCEST), in this order:
 
 1. **title**: `content_filter.blocked_title` on the episode title blocks the whole episode.
@@ -32,7 +32,16 @@ terms (minor-coded material: BLOCK, TERMS, AGES, PARENT_INCEST), in this order:
    `scripts/screen_deepasmr.py`) and any minor-coded hit anywhere is dropped whole.
 3. **utterance**: elsewhere each minor-coded hit utterance is dropped together with 2 neighbours on each side.
 
-SCREEN_TABLE
+| rule | episodes removed whole | utterances removed |
+|---|---|---|
+| 1. title | 4 | 1,244 |
+| 2. sexual + minor-coded co-occurrence | 305 | 177,274 |
+| 3. minor-coded hit utterance | | 1,878 |
+| 3. its 2 + 2 neighbours | | 6,169 |
+| **kept** | | **161,341 (46%)** |
+
+Of the kept utterances, 150,895 (212.0 h, 13 speakers, 614 episodes) are in the manifest; the rest fell outside
+2-20 s or failed to decode.
 
 Screened-out audio was never encoded or uploaded. Per-episode counts and the rule that removed each utterance are in
 `speech/screen_episodes.jsonl`.
@@ -50,7 +59,14 @@ One tag per window from two cheap acoustic measures (no model):
 Loudness is relative to each speaker because mic gain differs by channel (the "Soft Spoken" episodes are louder in
 absolute terms than the rest). `legacy_labels`: whispering → "whispering", soft / normal → "normal speech".
 
-DELIVERY_TABLE
+| tag | windows | hours |
+|---|---|---|
+| whispering | 72,331 | 102.8 |
+| soft_speech | 62,177 | 85.2 |
+| normal_speech | 16,387 | 24.0 |
+
+Against the episode titles (windows): "Whisper" episodes 53,161 whispering / 14,747 soft / 946 normal (whispered videos
+open and close in a soft voice); "Soft Spoken" episodes 12,013 soft / 7,122 normal / 1,435 whispering.
 
 ### T3 rows
 
@@ -63,9 +79,14 @@ end inside the word's decay, so the pauses are built, not found:
   filled with near-silence tokens; other clean ends get 0.15-0.45 s untagged; cut ends are joined directly.
 - A pause of 0.7 s or more inside an utterance is tagged at the nearest punctuation mark; utterances where no mark is
   close are left out of the packs.
-- Windows with a voice-to-noise ratio under 25 dB stay in the manifest but not in the T3 rows.
+- Windows with a voice-to-floor gap under 15 dB (p95 minus p10 frame level; on tight-cut utterances this is mostly dynamic range, so the cut is loose) stay in the manifest but not in the T3 rows.
 
-T3_TABLE
+| | |
+|---|---|
+| rows | 47,410 (119.1 h); 717 rows (1.8 h) from the held-out speakers |
+| row length p10 / p50 / p90 | 3.2 / 8.7 / 15.4 s |
+| rows with `[pause Ns]` tags | 5,649 (6,455 tags) |
+| utterances left out | 24,935 under 15 dB voice-to-floor, 43,481 in runs with no clean end to stop on, 1,304 with an internal pause no punctuation mark fits |
 
 Built by `scripts/ingest_deepasmr.py` and `scripts/finalize_deepasmr.py` (text2asmr repo, branch
 claude/v9-base-voice-9e9a13).
