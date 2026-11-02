@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """T2A v9-base data, pod side: DeepASMR-DB English utterances -> Opus windows + S3 tokens + measurements.
 
-Streams Leying/DeepASMR-dataset parquet shards (741 rows each, metadata order; English is shards 31-499) one at a time
+Streams Leying/DeepASMR-dataset parquet shards (741 rows each up to shard 420, 740 after; metadata order; English is shards 31-499) one at a time
 and deletes each after use. Only utterances that screen_deepasmr.py kept are read (the screen file is the only way in),
 and only utterances of 0.5-20 s.
 
@@ -31,7 +31,9 @@ from pathlib import Path
 import numpy as np
 
 REPO = "Leying/DeepASMR-dataset"
-ROWS_PER_SHARD = 741
+# shards 0-420 have 741 rows, 421-499 have 740 (370,421 rows in all): metadata row of shard s's first row
+def shard_base(s: int) -> int: return 741 * s - max(0, s - 421)
+def shard_rows(s: int) -> int: return 741 if s < 421 else 740
 SR16, SR24, HOP = 16000, 24000, 320
 SPEECH_MARGIN_DB = 30.0
 
@@ -148,7 +150,7 @@ def main() -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "audio").mkdir(exist_ok=True); (a.out / "tok").mkdir(exist_ok=True)
     done = {int(l) for l in open(a.out / "done_shards.txt")} if (a.out / "done_shards.txt").exists() else set()
-    todo = [s for s in range(lo, hi + 1) if s not in done and any(i in keep for i in range(s * ROWS_PER_SHARD, (s + 1) * ROWS_PER_SHARD))]
+    todo = [s for s in range(lo, hi + 1) if s not in done and any(i in keep for i in range(shard_base(s), shard_base(s) + shard_rows(s)))]
     log(f"{len(keep)} screened-in utterances; {len(todo)} shards to do ({len(done)} done)")
 
     from chatterbox.tts import ChatterboxTTS
@@ -188,7 +190,7 @@ def main() -> int:
         finally:
             try: os.remove(p)
             except OSError: pass
-        base = s * ROWS_PER_SHARD
+        base = shard_base(s)
         jobs, meta = [], {}
         for j, r in enumerate(t):
             k = keep.get(base + j)
@@ -229,7 +231,7 @@ def main() -> int:
                 groups.append(cur); cur = []
             cur.append(i)
         if cur: groups.append(cur)
-        e = np.asarray(ve.embeds_from_wavs([np.concatenate([res[k][1] for k in g]) for g in groups], sample_rate=SR16))
+        e = np.asarray(ve.embeds_from_wavs([np.concatenate([res[k][1] for k in g]) for g in groups], sample_rate=SR16)) if groups else []
         for g, v in zip(groups, e):
             for k in g: embs[k] = torch.from_numpy(v).half()
         t_gpu = time.time() - t_gpu
