@@ -87,6 +87,15 @@ def main() -> int:
             j = leaves.index(c); pos = int(((z0["YF"][:, j] >= .5) & (z0["MF"][:, j] > 0)).sum())
             md.append(f"| {c} | {pos} | " + " | ".join(f"{lf[n][c]:.3f}" for n in lf) + " |")
         md.append("| **macro** | | " + " | ".join(f"**{np.mean(list(lf[n].values())):.3f}**" for n in lf) + " |")
+        src = np.array([str(u).split(":", 1)[0] for u in z0["uids"]])
+        for so in sorted(set(src) - {"audioset", "fsd50k"}):      # speech/ sources: their leaves on their rows only
+            k = src == so; sl = {n: aps(z["YF"][k], z["MF"][k], z["PF"][k], leaves) for n, z in Z.items() if bool(z["has_leaf"])}
+            md += ["", f"Leaf AP on {so} test rows only ({int(k.sum())} clips):", "",
+                   "| leaf | positives | " + " | ".join(sl) + " |", "|---|---|" + "---|" * len(sl)]
+            for c in leaves:
+                if not all(c in p for p in sl.values()): continue
+                j = leaves.index(c); pos = int(((z0["YF"][k, j] >= .5) & (z0["MF"][k, j] > 0)).sum())
+                md.append(f"| {c} | {pos} | " + " | ".join(f"{sl[n][c]:.3f}" for n in sl) + " |")
         lg = {n: aps(z["Y"], z["M"], z["PL"], labels) for n, z in Z.items()}
         keep = [c for c in labels if all(c in p for p in lg.values())]
         md += ["", "Legacy-label AP on the same clips (out-of-domain for v8.6):", "",

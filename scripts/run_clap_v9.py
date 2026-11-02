@@ -1,12 +1,17 @@
 """CLAP v9 on the research server: fine-tune v9-base (aoxo/clap-ft-data v9_base_ckpt/best) with v8.6's recipe and rows
 (fused v7.9 targets for v8.6's selection, same people, same blocklists, 4000 steps, batch 48, mix as v8.6 plus 15%
 event rows), then score v9, v9-base and v8.6 on the same held-out people (train_clap_v8.py --eval-only, the v8.6
-yardstick) and on the base dataset's event test split (train_clap_v9.py --eval-only)."""
+yardstick) and on the base dataset's event test split (train_clap_v9.py --eval-only).
+
+  run_clap_v9.py            the first run (v9_base_ckpt -> ft/, events/ only on the Hub then)
+  run_clap_v9.py speech     the rerun whose v9-base saw speech/ (v9_base_speech_ckpt -> ft_speech/, models v9s and
+                            v9sbase); every model, v8.6 and the first run's included, is rescored on events + speech test"""
 import glob, json, random, shutil, subprocess, sys, time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-T = Path("D:/t2a/tmp/v84"); W = Path("D:/t2a/clap_v9"); C = W / "code"; F = Path("D:/t2a/fused"); DS = W / "ds"
+TAG = sys.argv[1] if len(sys.argv) > 1 else ""; S = f"_{TAG}" if TAG else ""; NEW = "v9s" if TAG else "v9"
+T = Path("D:/t2a/tmp/v84"); W = Path("D:/t2a/clap_v9"); C = W / "code"; F = Path("D:/t2a/fused"); DS = W / f"ds{S}"
 py = sys.executable
 REPLAY_PER_LEAF = 150
 
@@ -21,10 +26,17 @@ def gpu_free_gb() -> float:
 
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
 api = HfApi()
-# 1. v9-base checkpoint
-base = W / "base" / "v9_base_ckpt" / "best"
-if not (base / "leaf_head.pt").exists():
-    snapshot_download("aoxo/clap-ft-data", repo_type="dataset", allow_patterns=["v9_base_ckpt/best/*"], local_dir=str(W / "base"))
+# 1. v9-base checkpoint(s)
+
+
+def get_base(folder: str) -> Path:
+    d = W / folder.replace("v9_base", "base").replace("_ckpt", "")
+    if not (d / folder / "best" / "leaf_head.pt").exists():
+        snapshot_download("aoxo/clap-ft-data", repo_type="dataset", allow_patterns=[f"{folder}/best/*"], local_dir=str(d))
+    return d / folder / "best"
+
+
+base = get_base(f"v9_base{S}_ckpt")
 # 2. v8.6's targets (the file run_v86.py wrote was cleaned up; rebuilt the same way)
 fz = W / "fused_v86.jsonl"
 if not fz.exists():
@@ -40,6 +52,10 @@ manifests = []
 for part in ("events", "speech"):
     if f"{part}/manifest.jsonl" not in files: continue
     out = DS / part / "manifest.jsonl"
+    if part == "speech" and not out.exists():         # clips are tar members: fetch_speech.py extracts the rows it takes
+        subprocess.run([py, str(C / "fetch_speech.py"), "--out", str(DS), "--cap", str(REPLAY_PER_LEAF), "--cap-test", "200",
+                        "--per-tar", "25"], check=True)
+        if out.exists(): log(f"speech: {sum(1 for _ in open(out, encoding='utf-8'))} rows")
     if not out.exists():
         rows = [json.loads(l) for l in open(hf_hub_download(R, f"{part}/manifest.jsonl", repo_type="dataset"), encoding="utf-8")]
         rnd = random.Random(0); rnd.shuffle(rows); have = Counter(); take = []
@@ -75,7 +91,7 @@ def run(name, script, args):
     if r.returncode: sys.exit(r.returncode)
 
 
-ft = W / "ft"
+ft = W / f"ft{S}"
 if not (ft / "TRAIN_DONE").exists():
     run("train_v9", "train_clap_v9.py", ["--stage", "finetune", "--init", str(base), *ONT, *V8, "--out", str(ft),
                                          "--mix", "0.17,0.34,0.34,0.15", "--human-weight", "3", "--max-steps", "4000",
@@ -83,12 +99,16 @@ if not (ft / "TRAIN_DONE").exists():
                                          "--workers", "12", "--max-vram-gb", "9"])
     (ft / "TRAIN_DONE").write_text("ok")
 # same yardstick as v8.6 (its eval_v86 rows): train_clap_v8.py --eval-only reads head.pt
-for name, ck in (("v9", ft / "best"), ("v9base", base)):
+for name, ck in ((NEW, ft / "best"), (f"{NEW}base", base)):
     if not (W / f"eval_{name}" / "preds_test.npz").exists():
         run(f"eval_{name}", "train_clap_v8.py", ["--init", str(ck), "--eval-only", "--save-preds", "--out", str(W / f"eval_{name}"), *V8,
                                                   "--workers", "12", "--max-vram-gb", "9"])
 # event test split: leaf AP (v9, v9-base) and legacy AP (all three)
-for name, ck in (("v9", ft / "best"), ("v9base", base), ("v86", Path("D:/t2a/clap_v86/best"))):
-    if not (W / f"events_{name}" / "preds_events_test.npz").exists():
-        run(f"events_{name}", "train_clap_v9.py", ["--stage", "base", "--eval-only", "--init", str(ck), *ONT, "--out", str(W / f"events_{name}")])
+EV = [(NEW, ft / "best"), (f"{NEW}base", base), ("v86", Path("D:/t2a/clap_v86/best"))]
+if TAG: EV[2:2] = [("v9", W / "ft" / "best"), ("v9base", None)]
+for name, ck in EV:
+    if not (W / f"events{S}_{name}" / "preds_events_test.npz").exists():
+        if ck is None: ck = get_base("v9_base_ckpt")     # D: is nearly full: fetched for this eval only, then removed
+        run(f"events_{name}", "train_clap_v9.py", ["--stage", "base", "--eval-only", "--init", str(ck), *ONT, "--out", str(W / f"events{S}_{name}")])
+        if TAG and name == "v9base": shutil.rmtree(W / "base")
 log("V9_ALL_DONE")
