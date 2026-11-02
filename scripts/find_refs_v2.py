@@ -20,6 +20,25 @@ from screen_transcripts import AGES, TERMS
 from voicing import measure
 from text2asmr.data.segment import split_alignment
 
+def pause_after(x16: np.ndarray, t0: float, t1: float, need: float = 0.35, keep: float = 0.3) -> float | None:
+    """End time for a reference clip: `keep` s into the first pause of at least `need` s in [t0, t1]. T3 is prompted
+    with the clip's last speech tokens and S3Gen with its last frames, so a clip cut mid-word ("literatu-") makes
+    every render open with that syllable's tail. Quiet = 22 dB under the clip's voice, or within 8 dB of its floor
+    (a whisper's voice sits close to the room)."""
+    h = int(0.02 * SR16); n = len(x16) // h
+    db = 10 * np.log10((x16[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+    quiet = db < max(np.percentile(db, 95) - 22, np.percentile(db, 10) + 8)
+    i, b = max(0, int(t0 / 0.02)), min(n, int(t1 / 0.02))
+    while i < b:
+        if quiet[i]:
+            j = i
+            while j < n and quiet[j]: j += 1
+            if (j - i) * 0.02 >= need: return i * 0.02 + keep
+            i = j
+        else: i += 1
+    return None
+
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", type=Path, required=True)
 ap.add_argument("--roles", required=True, help="creator=role@repo,...")
@@ -56,7 +75,9 @@ for spec in a.roles.split(","):
             r16 = AF.resample(torch.from_numpy(seg), SR48, SR16).numpy(); c16 = AF.resample(y, SR48, SR16).numpy()
             c24 = AF.resample(y, SR48, SR24).numpy()
             off = min(2.5, s.start); rv, rf = level_stats(r16, off, off + s.duration); cv, cf = level_stats(c16, off, off + s.duration)
-            clip = c24[int(off * SR24): int((off + s.duration) * SR24)]
+            end = pause_after(c16, off + s.duration - 0.4, off + s.duration + 1.5)
+            if end is None: continue                # no pause to end on: the model would carry on its last syllable
+            clip = c24[int(off * SR24): int(end * SR24)]
             m = measure(clip, SR24)
             cands.append({"creator": cr, "rec": f, "start": round(s.start, 2), "dur": round(s.duration, 2), "text": s.text.strip(),
                           "raw_vnr": round(rv - rf, 1), "clean_vnr": round(cv - cf, 1), "voice_drop": round(rv - cv, 1), **m, "_clip": clip})

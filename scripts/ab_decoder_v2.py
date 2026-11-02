@@ -11,6 +11,8 @@ what the decoder does:
   * wer: faster-whisper medium.en against the line
   * voiced_frac: share of speech frames pYIN calls voiced (whisper lines should be low)
   * spk_sim: voice-encoder cosine to the reference clip (does the new decoder keep the voice?)
+  * lead_db: loudest 20 ms frame before the first heard word, against the voice p95: the reference's last syllable
+    carried into the take ("-at" before "He's") shows here; words: faster-whisper word times
 
   python ab_decoder_v2.py --lines ab4_lines.jsonl --voices refs/voices.json --flow v2=D:/t2a/t2av2/flow/best/flow.safetensors \\
       --out D:/t2a/t2av2/ab_decoder
@@ -29,6 +31,11 @@ from voicing import measure
 def frame_db(x, sr, hop=0.02):
     h = int(sr * hop); n = len(x) // h
     return 10 * np.log10((x[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+
+
+def lead_db(y, sr, first_start):
+    db = frame_db(y, sr); n = int(max(0.0, first_start - 0.06) / 0.02)
+    return round(float(db[:n].max() - np.percentile(db, 95)), 1) if n > 0 else None
 
 
 def noise_stats(y, sr):
@@ -52,7 +59,7 @@ def main() -> int:
     ap.add_argument("--lines", type=Path, required=True)
     ap.add_argument("--voices", type=Path, required=True)
     ap.add_argument("--flow", nargs="+", default=[], help="name=flow.safetensors; 'base' (Chatterbox's own) is always included")
-    ap.add_argument("--adapter", default="aoxo/text2asmr-t3-v2", help="T3 adapter (HF repo or local dir) for all takes")
+    ap.add_argument("--adapter", default="aoxo/text2asmr-t3-v2", help="T3 adapter (HF repo or local dir) for all takes; 'none' = base Chatterbox")
     ap.add_argument("--takes", type=int, default=3)
     ap.add_argument("--max-new-tokens", type=int, default=520, help="T3 cap (520 = 20.8 s; 1050 for 40 s lines)")
     ap.add_argument("--out", type=Path, required=True)
@@ -65,7 +72,7 @@ def main() -> int:
     from faster_whisper import WhisperModel
     from generate_t2a_v1 import PROMPT_TOKENS, load
     a.out.mkdir(parents=True, exist_ok=True)
-    model = load("cuda", a.adapter or None)
+    model = load("cuda", None if a.adapter in ("", "none") else a.adapter)
     flows = {"base": {k: v.clone() for k, v in model.s3gen.flow.state_dict().items()}}
     for spec in a.flow:
         name, path = spec.split("=", 1); flows[name] = load_file(path, device="cuda")
@@ -97,11 +104,12 @@ def main() -> int:
                     wav, _ = model.s3gen.inference(speech_tokens=st, ref_dict=model.conds.gen)
                 y = wav.squeeze(0).float().cpu().numpy()
                 f = a.out / name / f"{ln['id']}_t{k}.wav"; f.parent.mkdir(parents=True, exist_ok=True); sf.write(f, y, sr)
-                hyp = " ".join(s.text for s in asr.transcribe(librosa.resample(y, orig_sr=sr, target_sr=16000), language="en", beam_size=5)[0])
+                segs = list(asr.transcribe(librosa.resample(y, orig_sr=sr, target_sr=16000), language="en", beam_size=5, word_timestamps=True)[0])
+                hyp = " ".join(s.text for s in segs); words = [[w.word.strip(), round(w.start, 2), round(w.end, 2)] for s in segs for w in s.words]
                 emb = np.asarray(model.ve.embeds_from_wavs([librosa.resample(y, orig_sr=sr, target_sr=16000)], sample_rate=16000))[0]
                 r = {"id": ln["id"], "take": k, "flow": name, "whisper_line": bool(ln.get("whisper")), "ref": Path(ref).name,
                      "file": str(f.relative_to(a.out)), "seconds": round(len(y) / sr, 2), **noise_stats(y, sr),
-                     "wer": round(wer(ln["text"], hyp), 3), "voiced_frac": measure(y, sr)["voiced_frac"],
+                     "wer": round(wer(ln["text"], hyp), 3), "lead_db": lead_db(y, sr, words[0][1]) if words else None, "words": words, "voiced_frac": measure(y, sr)["voiced_frac"],
                      "spk_sim": round(float(np.dot(emb, ref_emb) / np.linalg.norm(emb) / np.linalg.norm(ref_emb)), 3), "hyp": hyp.strip()}
                 res.append(r); print(json.dumps(r), flush=True)
     (a.out / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in res))

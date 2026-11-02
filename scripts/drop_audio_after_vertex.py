@@ -11,13 +11,13 @@ import subprocess
 import time
 from pathlib import Path
 
-LOG = Path("/Users/aoxo/vscode/text2asmr/label_tool/gemini_vertex_batch.log")
-WLOG = Path("/Users/aoxo/vscode/text2asmr/label_tool/drop_audio_watch.log")
+LOG = Path("~/vscode/text2asmr/label_tool/gemini_vertex_batch.log")
+WLOG = Path("~/vscode/text2asmr/label_tool/drop_audio_watch.log")
 OLD_PID = 7961
 AUDIO_SUF = {".m4a", ".mp3", ".wav", ".aac", ".ogg", ".webm"}
 ROOTS = [
-    Path("/Users/aoxo/t2a"),
-    Path("/Users/aoxo/vscode/text2asmr/label_tool/batch_work"),
+    Path("~/t2a"),
+    Path("~/vscode/text2asmr/label_tool/batch_work"),
 ]
 
 
@@ -85,7 +85,7 @@ def restart_annotator() -> None:
     env.update({
         "GEMINI_BACKEND": "vertex",
         "HF_HUB_DISABLE_XET": "1",
-        "TRANSCRIBE_BASE": "/Users/aoxo/t2a",
+        "TRANSCRIBE_BASE": "~/t2a",
         "PYTHONDONTWRITEBYTECODE": "1",
     })
     logf = open(LOG, "a")
@@ -97,7 +97,7 @@ def restart_annotator() -> None:
             "--collect-workers", "32",
             "--file-list", "label_tool/audios2_file_list.json",
         ],
-        cwd="/Users/aoxo/vscode/text2asmr",
+        cwd="~/vscode/text2asmr",
         env=env,
         stdout=logf,
         stderr=logf,

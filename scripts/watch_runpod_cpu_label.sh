@@ -6,7 +6,7 @@ set -euo pipefail
 POD_ID="${1:?pod id}"
 SSH_IP="${2:?ssh ip}"
 SSH_PORT="${3:?ssh port}"
-LOG="${4:-/Users/aoxo/vscode/text2asmr/label_tool/runpod_cpu_watch.log}"
+LOG="${4:-~/vscode/text2asmr/label_tool/runpod_cpu_watch.log}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=12 -o StrictHostKeyChecking=accept-new -p "$SSH_PORT" "root@${SSH_IP}")
 miss=0
 say() { echo "[$(date -u +%H:%M:%S)] $POD_ID $*" | tee -a "$LOG"; }

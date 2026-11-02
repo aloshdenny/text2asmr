@@ -7,7 +7,7 @@ LOG="${CLAP_WATCH_LOG:-$HOME/vscode/text2asmr/label_tool/watch_clap_dual.log}"
 mkdir -p "$(dirname "$LOG")"
 RP_HOST="${RP_HOST:-root@103.196.86.56}"
 RP_PORT="${RP_PORT:-18495}"
-TS_HOST="${TS_HOST:-tinkerspace@100.102.149.78}"
+TS_HOST="${TS_HOST:-$BOX}"
 POD_ID="${POD_ID:-vjygklshggl753}"
 IDLE_POLLS=0
 ETA_SECS="${ETA_SECS:-10800}"  # 3h default; recalc after first progress

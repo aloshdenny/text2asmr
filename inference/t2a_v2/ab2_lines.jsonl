@@ -1,0 +1,12 @@
+{"id": "01_N", "voice": "female", "whisper": false, "text": "He's in your doorway with a blanket over one shoulder, like this was his idea."}
+{"id": "02_H", "voice": "male", "whisper": false, "text": "Don't make it weird. The heater's dead in my room."}
+{"id": "03_N", "voice": "female", "whisper": false, "text": "He unwraps a sweet and slides it across the desk."}
+{"id": "04_Hw", "voice": "male", "whisper": true, "text": "Truce. Just till the lights come back."}
+{"id": "05_Nw", "voice": "female", "whisper": true, "text": "I am the librarian."}
+{"id": "06_Hw", "voice": "male", "whisper": true, "text": "For the record... I'd have picked you, even if this was real."}
+{"id": "hey0_sk", "voice": "female", "whisper": true, "text": "Hey... you made it. Come in out of the rain."}
+{"id": "hey5_sk", "voice": "female", "whisper": true, "text": "Hey... [pause 0.5s] you made it. Come in out of the rain."}
+{"id": "hey10_sk", "voice": "female", "whisper": true, "text": "Hey... [pause 1.0s] you made it. Come in out of the rain."}
+{"id": "hey0_dc", "voice": "male", "whisper": false, "text": "Hey... you made it. Come in out of the rain."}
+{"id": "hey5_dc", "voice": "male", "whisper": false, "text": "Hey... [pause 0.5s] you made it. Come in out of the rain."}
+{"id": "hey10_dc", "voice": "male", "whisper": false, "text": "Hey... [pause 1.0s] you made it. Come in out of the rain."}

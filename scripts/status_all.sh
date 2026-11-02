@@ -6,7 +6,7 @@
 set -uo pipefail
 source ~/.t2a_env
 DO=root@139.59.33.163
-RS=research@100.86.165.70
+RS=user@research-box
 T="timeout 60"
 command -v timeout >/dev/null || T=""
 hr() { printf '\n== %s ==\n' "$1"; }

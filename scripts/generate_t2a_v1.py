@@ -107,6 +107,47 @@ def clean_reference(path: str, dst: Path) -> str:
     return str(dst)
 
 
+def end_on_pause(path: str, dst: Path, min_keep: float = 3.0) -> str:
+    """A reference that ends mid-word, cut back to its last real pause. T3 is prompted with the reference's last
+    speech tokens and S3Gen with its last frames, so a clip ending in "literatu-" made every take open with that
+    syllable's tail and a beat of silence before the first word ("-at... He's in your doorway"). Quiet = 22 dB under
+    the voice or within 8 dB of the floor (a whisper's voice sits close to its room); the clip already ending in
+    0.25 s of quiet, or with no pause after `min_keep` s, is used as it is."""
+    import soundfile as sf
+    x, sr = sf.read(path, dtype="float32", always_2d=True); x = x.mean(1)
+    h = int(0.02 * sr); n = len(x) // h
+    if n < 20: return path
+    db = 10 * np.log10((x[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+    quiet = db < max(np.percentile(db, 95) - 22, np.percentile(db, 10) + 8)
+    if quiet[-12:].all(): return path
+    j = n
+    while j > int(min_keep / 0.02):
+        if quiet[j - 1]:
+            i = j
+            while i > 0 and quiet[i - 1]: i -= 1
+            if j - i >= 12:                                          # a pause of >= 0.24 s
+                cut = (i + min(15, j - i)) * h
+                sf.write(dst, x[:cut], sr); log(f"reference ended mid-word: cut {len(x) / sr:.2f} s -> {cut / sr:.2f} s at its last pause")
+                return str(dst)
+            j = i
+        else: j -= 1
+    log("reference ends mid-word and has no pause to cut back to: its last syllable may open every take")
+    return path
+
+
+ELLIPSIS_TAG = re.compile(r"(\.\.\.|…)(?=\s+(?!\[)\S)")
+
+
+def tag_ellipses(text: str, secs: float) -> str:
+    """'Hey... you made it' -> 'Hey... [pause 0.5s] you made it' in the text the model reads. Left bare, the model
+    runs the words together, and the pause the trimmer then has to force in lands inside the first word (the
+    aligner ends "Hey" at "He-", so the listener hears "He-" ... "-y you made it"). Training spans carry these tags
+    at real pauses, so the model leaves a gap the trimmer can extend (A/B, "Hey... you made it", 3 takes x 2 voices x
+    2 adapters: a 1.0 s tag left 0.0-0.7 s, mostly 0.2-0.5 s, where no tag left 0.0-0.24 s); hiss it murmurs into the
+    gap is cleaned by align_trim."""
+    return ELLIPSIS_TAG.sub(lambda m: f"{m.group(1)} [pause {secs:.1f}s]", text) if secs > 0 else text
+
+
 def tempo(wav: np.ndarray, sr: int, factor: float) -> np.ndarray:
     """Change tempo without changing pitch (ffmpeg atempo). Applied to the finished piece, pauses included:
     per chunk, slowed audio would seed the next chunk's continuation prompt and the slowdown would compound."""
@@ -303,6 +344,13 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
     floor_db = float(np.percentile(fdb, 10))
     quiet = fdb < floor_db + 10.0
     loud = fdb > float(np.percentile(fdb, 95)) - 15.0               # speech-level sound
+    # hiss: a "psst" / "ts" the model leaves in pauses -- 15-30 dB under the voice, so not `loud`, but far brighter
+    # than speech (5-6 kHz against a voice around 1 kHz)
+    fr = wav[: len(wav) // h * h].reshape(-1, h)
+    spec = np.abs(np.fft.rfft(fr * np.hanning(h), axis=1)); fq = np.fft.rfftfreq(h, 1 / sr)
+    cen = (spec * fq).sum(1) / (spec.sum(1) + 1e-9)
+    vcen = float(np.median(cen[loud])) if loud.any() else 1000.0
+    hiss = (fdb > float(np.percentile(fdb, 95)) - 30.0) & (cen > max(3000.0, 2.5 * vcen)) & ~loud
 
     def after_speech(t0: float, t1: float) -> float:
         """End of the last speech-level frame in [t0, t1] (t0 if none)."""
@@ -340,6 +388,20 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
             else: i += 1
         return out
 
+    def hisses(t0: float, t1: float) -> list[tuple[float, float]]:
+        """Hiss bursts (>= 20 ms) inside [t0, t1]. Called 0.15 s clear of the words on both sides, so a word's own
+        "s" or "t" is never taken for one."""
+        a, b = max(0, int(t0 * 100)), min(len(hiss), int(t1 * 100))
+        out, i = [], a
+        while i < b:
+            if hiss[i]:
+                j = i
+                while j < b and (hiss[j] or (j + 3 < b and hiss[j:j + 3].any())): j += 1
+                if j - i >= 2: out.append((i / 100, j / 100))
+                i = j
+            else: i += 1
+        return out
+
     def runs(t0: float, t1: float) -> list[tuple[float, float]]:
         """Quiet stretches (>= 30 ms) inside [t0, t1], as (start, end) seconds."""
         a, b = max(0, int(t0 * 100)), min(len(quiet), int(t1 * 100))
@@ -371,7 +433,7 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
              else (quietest(wav, sr, end_w, hi, win=0.02) if hi - end_w >= 0.03 else max(end_w, hi)))
 
     # edits: (cut_from, cut_to, room-tone seconds, crossfade ms); cut_from == cut_to is a pure insert
-    edits, cleaned, missed = [], 0, 0
+    edits, cleaned, missed, forced = [], 0, 0, 0
     for (prev_k, next_k), g in sorted(gaps.items()):
         if next_k not in s2h or next_k >= len(real) or (prev_k >= 0 and prev_k not in s2h): continue
         t_next = st[s2h[next_k]]
@@ -400,7 +462,9 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
                 edits.append((a_, b_, max(0.3, g["min"] - (a_ - t_prev) - (t_next - b_)), 30)); cleaned += 1
                 continue
         tail, head = word_edges(t_prev, t_next, real[prev_k] if prev_k >= 0 else "")
-        for a_, b_ in strays(tail + 0.03, head - 0.03):                   # fragments in the pause -> room tone
+        found = strays(tail + 0.03, head - 0.03)                            # fragments in the pause -> room tone
+        found += [r for r in hisses(tail + 0.15, head - 0.15) if not any(x0 <= r[0] <= x1 for x0, x1 in found)]
+        for a_, b_ in sorted(found):
             a_, b_ = max(tail, a_ - 0.03), min(head, b_ + 0.05)
             edits.append((a_, b_, b_ - a_, 30)); quiet[int(a_ * 100):int(b_ * 100)] = True; cleaned += 1
         q = runs(tail, head)
@@ -414,7 +478,7 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
             edits.append((at, at, need, 60))
         else:
             at = quietest(wav, sr, tail, head, win=0.02) if head - tail >= 0.03 else None   # run together: at the dip
-            edits.append(((at or max(tail, head - 0.02)),) * 2 + (need, 15))
+            edits.append(((at or max(tail, head - 0.02)),) * 2 + (need, 15)); forced += need >= 0.5
 
     out, last, added = None, s0, 0.0
     for a0, b0, fill, ms in sorted(edits):
@@ -433,6 +497,8 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
     note = "ok" if dropped <= 0 else f"model dropped the last {dropped} word(s)"
     if cleaned: note += f", {cleaned} murmured pause(s) cleaned"
     if missed: note += f", {missed} pause(s) not placeable"
+    if forced: note += f", {forced} pause(s) forced between run-together words"
+    if edit_log is not None: edit_log.append({"forced_pauses": forced})
     lead = 0.0 if s0 == 0.0 else max(0.0, w0 - s0)
     return (out.astype(np.float32), note + (f", {added:+.1f}s pause adjustment" if abs(added) > 0.05 else ""),
             lead, max(0.0, s1 - end_w))
@@ -523,6 +589,8 @@ def main() -> int:
     ap.add_argument("--event-pause", type=float, default=0.7, help="quiet seconds after each vocal event tag")
     ap.add_argument("--sentence-pause", type=float, default=0.9, help="minimum quiet between sentences (s)")
     ap.add_argument("--ellipsis-pause", type=float, default=1.4, help="minimum quiet after '...' (s)")
+    ap.add_argument("--ellipsis-tag", type=float, default=1.0,
+                    help="pause tag (s) written after each '...' in the model's text, so it leaves a gap there (0 = off)")
     ap.add_argument("--no-breath-cues", action="store_true", help="don't hold inhale/hold/exhale pauses after breathing cues")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--candidates", type=int, default=3, help="generate N takes per chunk, keep the one closest to the script")
@@ -573,6 +641,7 @@ def render(model, a, pauses: dict) -> None:
     log(f"{len(chunks)} chunks, predicted {sum(predicted_s(c) for c in chunks):.0f} s")
     takes_dir = Path(str(Path(a.out).with_suffix("")) + ".takes"); takes_dir.mkdir(parents=True, exist_ok=True)
     ref = a.ref if a.no_clean_ref else clean_reference(a.ref, takes_dir / "ref_clean.wav")
+    ref = end_on_pause(ref, takes_dir / "ref_end.wav")
     model.prepare_conditionals(ref, exaggeration=a.exaggeration)
     base = model.conds.t3
     prompt = base.cond_prompt_speech_tokens[:, -PROMPT_TOKENS:]          # same prompt length as training
@@ -584,7 +653,8 @@ def render(model, a, pauses: dict) -> None:
     for i, text in enumerate(chunks):
         lookahead = (TAG.sub(" ", chunks[i + 1]).split()[:3] if i + 1 < len(chunks) else TAIL)
         # the final chunk gets a scripted pause before its throwaway words: the model ran "good" into "okay"
-        gen_text = text if a.no_align_trim else f"{text} {'[pause 1.0s] ' if i + 1 == len(chunks) else ''}{' '.join(lookahead)}"
+        said = tag_ellipses(text, a.ellipsis_tag)
+        gen_text = said if a.no_align_trim else f"{said} {'[pause 1.0s] ' if i + 1 == len(chunks) else ''}{' '.join(lookahead)}"
         moan = bool(MOAN.search(text))                    # calm narration settings flatten moans into a monotone
         exag = a.moan_exaggeration if moan and a.moan_exaggeration is not None else a.exaggeration
         temp = a.moan_temperature if moan and a.moan_temperature is not None else a.temperature
