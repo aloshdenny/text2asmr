@@ -265,6 +265,29 @@ def gap_plan(text: str, sentence_pause: float, ellipsis_pause: float, breath_cue
 _ALIGN = None
 
 
+def split_phrases(script: str, event_pause: float, sentence_pause: float, ellipsis_pause: float,
+                  breath_cues: bool) -> list[tuple[str, float]]:
+    """The script as (phrase, quiet after it, s), split at every pause it asks for (gap_plan). Rendered one by one and
+    joined with room tone, a pause is exactly as long as written and nothing is ever cut out of or into a take: pauses
+    forced into a long take landed inside words ("he--1 s--y", "rain--n": 8 of 17 in one story) because the model runs
+    words together and the aligner ends them early, and a [pause] tag in the model's text got a quarter of its length,
+    a "psst" or a moan. Needs an adapter trained on pause-bounded spans, which starts and ends a phrase cleanly."""
+    gaps = gap_plan(script, sentence_pause, ellipsis_pause, breath_cues)
+    out, cur, k = [], [], 0
+    for tok in re.findall(r"\[[^\]]*\]|[^\s\[]+", " ".join(script.split())):
+        m = TAG.fullmatch(tok)
+        if m:
+            if m.group(1) != "pause": cur.append(tok)        # a vocal event stays in the text, opening the next phrase
+            continue
+        cur.append(tok)
+        if not _norm(tok): continue
+        k += 1
+        g = gaps.get((k - 1, k))
+        if g: out.append((" ".join(cur), max(g["min"], event_pause if g["event"] else 0.0))); cur = []
+    if cur: out.append((" ".join(cur), 0.0))
+    return out
+
+
 def releases(word: str) -> bool:
     """Does the word end in a consonant that can sound as its own burst after a closure ("relax", "soft",
     "like")? Vowels, nasals ("anything") and liquids ("well") end smoothly into the word."""
@@ -478,7 +501,10 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
             edits.append((at, at, need, 60))
         else:
             at = quietest(wav, sr, tail, head, win=0.02) if head - tail >= 0.03 else None   # run together: at the dip
-            edits.append(((at or max(tail, head - 0.02)),) * 2 + (need, 15)); forced += need >= 0.5
+            at = at or max(tail, head - 0.02); i_ = int(at * 100)
+            if fdb[max(0, i_ - 3): i_ + 4].max() > float(np.percentile(fdb, 95)) - 25.0:
+                forced += 1; continue                                     # no quiet here: a pause would split a word
+            edits.append((at, at, need, 15))
 
     out, last, added = None, s0, 0.0
     for a0, b0, fill, ms in sorted(edits):
@@ -497,8 +523,7 @@ def align_trim(wav: np.ndarray, sr: int, text: str, lookahead: list[str], event_
     note = "ok" if dropped <= 0 else f"model dropped the last {dropped} word(s)"
     if cleaned: note += f", {cleaned} murmured pause(s) cleaned"
     if missed: note += f", {missed} pause(s) not placeable"
-    if forced: note += f", {forced} pause(s) forced between run-together words"
-    if edit_log is not None: edit_log.append({"forced_pauses": forced})
+    if forced: note += f", {forced} pause(s) skipped: words run together"
     lead = 0.0 if s0 == 0.0 else max(0.0, w0 - s0)
     return (out.astype(np.float32), note + (f", {added:+.1f}s pause adjustment" if abs(added) > 0.05 else ""),
             lead, max(0.0, s1 - end_w))
@@ -589,8 +614,10 @@ def main() -> int:
     ap.add_argument("--event-pause", type=float, default=0.7, help="quiet seconds after each vocal event tag")
     ap.add_argument("--sentence-pause", type=float, default=0.9, help="minimum quiet between sentences (s)")
     ap.add_argument("--ellipsis-pause", type=float, default=1.4, help="minimum quiet after '...' (s)")
-    ap.add_argument("--ellipsis-tag", type=float, default=1.0,
+    ap.add_argument("--ellipsis-tag", type=float, default=0.0,
                     help="pause tag (s) written after each '...' in the model's text, so it leaves a gap there (0 = off)")
+    ap.add_argument("--phrases", action="store_true",
+                    help="render each phrase on its own and join with exact pauses (split_phrases); use with a pause-bounded adapter")
     ap.add_argument("--no-breath-cues", action="store_true", help="don't hold inhale/hold/exhale pauses after breathing cues")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--candidates", type=int, default=3, help="generate N takes per chunk, keep the one closest to the script")
@@ -610,7 +637,7 @@ def main() -> int:
             log(f"chunk {i + 1}/{len(chunks)} (saved take {c['take'] + 1}): {len(raw) / sr:.1f} s -> {len(wav) / sr:.1f} s ({note})")
             pieces.append((wav, lead, trail))
         import perth
-        finish(assemble(pieces, chunks, sr, a, pauses), sr, a, perth.PerthImplicitWatermarker())
+        finish(assemble(pieces, chunks, sr, a, pauses, meta.get("wants")), sr, a, perth.PerthImplicitWatermarker(), 1.0 if meta.get("wants") else None)
         return 0
     if a.batch:                                              # many scripts, one model load
         model = load(a.device, a.adapter or None, a.flow or None)
@@ -637,7 +664,9 @@ def render(model, a, pauses: dict) -> None:
     from chatterbox.models.t3.modules.cond_enc import T3Cond
 
     script = Path(a.script).read_text() if Path(a.script).exists() else a.script
-    chunks = plan(script, a.max_chunk_s)
+    phrases = split_phrases(script, a.event_pause, **pauses) if a.phrases else None
+    chunks = [p[0] for p in phrases] if phrases else plan(script, a.max_chunk_s)
+    wants = [p[1] for p in phrases] if phrases else None
     log(f"{len(chunks)} chunks, predicted {sum(predicted_s(c) for c in chunks):.0f} s")
     takes_dir = Path(str(Path(a.out).with_suffix("")) + ".takes"); takes_dir.mkdir(parents=True, exist_ok=True)
     ref = a.ref if a.no_clean_ref else clean_reference(a.ref, takes_dir / "ref_clean.wav")
@@ -648,13 +677,16 @@ def render(model, a, pauses: dict) -> None:
     hp = model.t3.hp
     pieces, sr = [], model.sr
     # every chosen take is kept raw, so a take worth keeping survives later changes to the post-processing
-    meta = {"script": script, "ref": a.ref, "clean_ref": not a.no_clean_ref, "adapter": a.adapter, "seed": a.seed, "chunks": []}
+    meta = {"script": script, "ref": a.ref, "clean_ref": not a.no_clean_ref, "adapter": a.adapter, "seed": a.seed, "wants": wants, "chunks": []}
+    history = np.zeros(0, np.float32)
     TAIL = ["Okay", "then."]                                  # look-ahead for the final chunk; always cut off
     for i, text in enumerate(chunks):
-        lookahead = (TAG.sub(" ", chunks[i + 1]).split()[:3] if i + 1 < len(chunks) else TAIL)
+        lookahead = [] if phrases else (TAG.sub(" ", chunks[i + 1]).split()[:3] if i + 1 < len(chunks) else TAIL)
         # the final chunk gets a scripted pause before its throwaway words: the model ran "good" into "okay"
         said = tag_ellipses(text, a.ellipsis_tag)
-        gen_text = said if a.no_align_trim else f"{said} {'[pause 1.0s] ' if i + 1 == len(chunks) else ''}{' '.join(lookahead)}"
+        gen_text = said if a.no_align_trim or phrases else f"{said} {'[pause 1.0s] ' if i + 1 == len(chunks) else ''}{' '.join(lookahead)}"
+        n_words = len(TAG.sub(" ", text).split())
+        cap = int((n_words * 0.7 + 3.0) * 25) if phrases else (520 if a.max_chunk_s <= 18 else int(a.max_chunk_s * 29))
         moan = bool(MOAN.search(text))                    # calm narration settings flatten moans into a monotone
         exag = a.moan_exaggeration if moan and a.moan_exaggeration is not None else a.exaggeration
         temp = a.moan_temperature if moan and a.moan_temperature is not None else a.temperature
@@ -670,7 +702,7 @@ def render(model, a, pauses: dict) -> None:
         for j in range(max(1, a.candidates, a.max_candidates)):
             if j: torch.manual_seed(a.seed + 7919 * j + 104729 * i)   # take 0 continues the --seed stream exactly
             with torch.inference_mode():
-                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=520 if a.max_chunk_s <= 18 else int(a.max_chunk_s * 29), temperature=temp,
+                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=cap, temperature=temp,
                                         cfg_weight=a.cfg, repetition_penalty=a.rep_penalty, min_p=0.05, top_p=1.0)[0]
                 st = drop_invalid_tokens(st); st = st[st < 6561].to(model.device)
                 raw, _ = model.s3gen.inference(speech_tokens=st, ref_dict=model.conds.gen)
@@ -682,36 +714,44 @@ def render(model, a, pauses: dict) -> None:
             heard = denoise(wav, sr, a.denoise) if a.denoise > 0 else wav
             errs = script_errors(heard, sr, text, careful=moan) if a.candidates > 1 else 0
             if best is None or errs < best[0]: best = (errs, j, wav, note, lead, new_trail, raw, edits)
-            if errs == 0 or (j + 1 >= a.candidates and best[0] <= 1): break
+            # one wrong word is most of a short phrase: keep trying
+            if errs == 0 or (j + 1 >= a.candidates and best[0] <= (0 if phrases and n_words < 8 else 1)): break
         errs, j, wav, note, lead, new_trail, raw, edits = best
         pick = f", candidate {j + 1} ({errs} word errors)" if a.candidates > 1 else ""
         log(f"chunk {i + 1}/{len(chunks)}: {len(raw) / sr:.1f} s -> {len(wav) / sr:.1f} s ({note}{', moan settings' if moan else ''}{pick}; "
             f"predicted {predicted_s(text):.1f} s) in {time.time() - t0:.0f} s | {text[:70]}")
         sf.write(takes_dir / f"chunk{i:02d}.wav", raw, sr, subtype="PCM_16")
+        h_ = int(0.02 * sr); d_ = 10 * np.log10((wav[: len(wav) // h_ * h_].reshape(-1, h_).astype(np.float64) ** 2).mean(1) + 1e-12)
+        d_ -= np.percentile(d_, 95)
         meta["chunks"].append({"file": f"chunk{i:02d}.wav", "text": text, "lookahead": lookahead, "take": j,
-                               "word_errors": errs, "moan_settings": moan, "edits": edits})
+                               "word_errors": errs, "moan_settings": moan, "edits": edits, "seconds": round(len(wav) / sr, 2),
+                               "start_db": round(float(d_[:2].max()), 1), "end_db": round(float(d_[-2:].max()), 1)})
         pieces.append((wav, lead, new_trail))
         # continuation prompt from the *trimmed* chunk, so a garbled last word never seeds the next chunk
         import librosa
-        tail16 = librosa.resample(wav[-int(6 * sr):], orig_sr=sr, target_sr=16000)
+        # a phrase is shorter than the prompt: prompt from what came before it, as in training
+        history = np.concatenate([history, wav])[-int(6 * sr):] if phrases else wav[-int(6 * sr):]
+        tail16 = librosa.resample(history, orig_sr=sr, target_sr=16000)
         with torch.inference_mode():
             pt, pl = model.s3gen.tokenizer.forward([tail16])
         if int(pl[0]) >= PROMPT_TOKENS:
             prompt = pt[:, :int(pl[0])][:, -PROMPT_TOKENS:].long().to(model.device)
     (takes_dir / "takes.json").write_text(json.dumps(meta, indent=1))
-    finish(assemble(pieces, chunks, sr, a, pauses), sr, a, model.watermarker)
+    finish(assemble(pieces, chunks, sr, a, pauses, wants), sr, a, model.watermarker, 1.0 if wants else None)
 
 
-def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict) -> np.ndarray:
+def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: list[float] | None = None) -> np.ndarray:
     """Join trimmed chunks (wav, quiet before first word, quiet after last word) through room tone -- never
     digital silence. The quiet the previous chunk's last word asks for (sentence end, breathing cue) carries
     across the seam; the closing line's pause (e.g. 5 s to exhale after "and out.") is room tone fading out."""
     out = None
+    if wants and a.speed != 1.0:                 # slow the speech, not the pauses: they stay as written
+        pieces = [(tempo(w, sr, a.speed), l / a.speed, t / a.speed) for w, l, t in pieces]
     for i, (wav, lead, trail) in enumerate(pieces):
         if out is None: out = wav
         else:
             ptrail = pieces[i - 1][2]
-            want = 0.0 if re.match(r"\s*\[pause", chunks[i]) else end_pause(chunks[i - 1], **pauses)
+            want = wants[i - 1] if wants else 0.0 if re.match(r"\s*\[pause", chunks[i]) else end_pause(chunks[i - 1], **pauses)
             gap_s = max(0.15, want - ptrail - lead) if want else a.gap_s
             gap = room_noise(out, sr, gap_s, tone_level(out, sr, len(out) / sr - 0.06))
             out = xfade(xfade(out, gap, sr, ms=60), wav, sr, ms=60)
@@ -723,9 +763,10 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict) -> np.nd
     return out
 
 
-def finish(audio: np.ndarray, sr: int, a, watermarker) -> None:
+def finish(audio: np.ndarray, sr: int, a, watermarker, speed: float | None = None) -> None:
     import soundfile as sf
-    if a.speed != 1.0: audio = tempo(audio, sr, a.speed)
+    speed = a.speed if speed is None else speed
+    if speed != 1.0: audio = tempo(audio, sr, speed)
     # denoise once, after stitching: inserted room tone and the real floor get the same gating, so the quiet
     # never switches texture between them (denoising chunks first made inserted pauses stand out)
     if a.denoise > 0: audio = denoise(audio, sr, a.denoise)
