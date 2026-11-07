@@ -288,6 +288,42 @@ def split_phrases(script: str, event_pause: float, sentence_pause: float, ellips
     return out
 
 
+def breath_kind(text: str, next_text: str) -> str | None:
+    """The breath a listener expects in the pause after this phrase: "Breathe in slowly." -> an inhale, "And let it
+    out." -> an exhale, a [breathing] tag opening the next phrase -> an inhale. Other pauses stay quiet."""
+    secs = next((s_ for rx, s_ in BREATH_CUES if rx.search(TAG.sub(" ", text))), 0.0)
+    return {4.0: "inhale", 5.0: "exhale"}.get(secs) or ("inhale" if re.match(r"\s*\[breathing\]", next_text) else None)
+
+
+def load_breaths(folder: str) -> dict:
+    """{kind: [clips]} from find_breaths_v2.py, longest first; only clearly airy ones (a hum or a murmur also lands
+    between words). The model does not breathe on cue, so these are the creator's own."""
+    import json, soundfile as sf
+    f = Path(folder) / "breaths.json"
+    out: dict = {"inhale": [], "exhale": []}
+    if not f.exists(): log(f"no breaths in {folder}"); return out
+    for r in sorted(json.loads(f.read_text()), key=lambda r: -r["dur"]):
+        if r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45:
+            out[r["kind"]].append(sf.read(Path(folder) / r["file"], dtype="float32")[0])
+    log(f"breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales")
+    return out
+
+
+def breath_gap(clip: np.ndarray, sr: int, room: np.ndarray, voice_peak_db: float, target_s: float, lead_s: float = 0.35) -> np.ndarray:
+    """Room tone with a breath mixed in, `lead_s` after the words: stretched towards `target_s` (air stretches far
+    better than voice, at most 2x), 12 dB under the voice, faded so it starts and ends inside the room."""
+    y = tempo(clip, sr, max(0.5, len(clip) / sr / target_s))
+    h = int(0.02 * sr); db = 10 * np.log10((y[: len(y) // h * h].reshape(-1, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+    y = y * 10 ** ((voice_peak_db - 12.0 - db.max()) / 20)
+    n_in, n_out = int(0.08 * sr), int(0.25 * sr)
+    y[:n_in] *= np.linspace(0, 1, n_in); y[-n_out:] *= np.linspace(1, 0, n_out)
+    a0 = int(lead_s * sr)
+    out = room.copy()
+    if a0 + len(y) > len(out): out = np.concatenate([out, room_noise(room, sr, (a0 + len(y) - len(out)) / sr + 0.3, float(np.sqrt(np.mean(room ** 2))))])
+    out[a0: a0 + len(y)] += y
+    return out.astype(np.float32)
+
+
 def releases(word: str) -> bool:
     """Does the word end in a consonant that can sound as its own burst after a closure ("relax", "soft",
     "like")? Vowels, nasals ("anything") and liquids ("well") end smoothly into the word."""
@@ -616,6 +652,8 @@ def main() -> int:
     ap.add_argument("--ellipsis-pause", type=float, default=1.4, help="minimum quiet after '...' (s)")
     ap.add_argument("--ellipsis-tag", type=float, default=0.0,
                     help="pause tag (s) written after each '...' in the model's text, so it leaves a gap there (0 = off)")
+    ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
+    ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
     ap.add_argument("--phrases", action="store_true",
                     help="render each phrase on its own and join with exact pauses (split_phrases); use with a pause-bounded adapter")
     ap.add_argument("--no-breath-cues", action="store_true", help="don't hold inhale/hold/exhale pauses after breathing cues")
@@ -640,7 +678,7 @@ def main() -> int:
         finish(assemble(pieces, chunks, sr, a, pauses, meta.get("wants")), sr, a, perth.PerthImplicitWatermarker(), 1.0 if meta.get("wants") else None)
         return 0
     if a.batch:                                              # many scripts, one model load
-        model = load(a.device, a.adapter or None, a.flow or None)
+        model = load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None)
         for line in open(a.batch, encoding="utf-8"):
             r = json.loads(line)
             if Path(r["out"]).exists(): continue
@@ -651,7 +689,7 @@ def main() -> int:
         log("BATCH_DONE")
         return 0
     if not (a.ref and a.script and a.out): ap.error("--ref, --script and --out are required unless --restitch or --batch is given")
-    render(load(a.device, a.adapter or None, a.flow or None), a, pauses)
+    render(load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None), a, pauses)
     return 0
 
 
@@ -745,8 +783,18 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
     digital silence. The quiet the previous chunk's last word asks for (sentence end, breathing cue) carries
     across the seam; the closing line's pause (e.g. 5 s to exhale after "and out.") is room tone fading out."""
     out = None
-    if wants and a.speed != 1.0:                 # slow the speech, not the pauses: they stay as written
-        pieces = [(tempo(w, sr, a.speed), l / a.speed, t / a.speed) for w, l, t in pieces]
+    if wants:
+        if a.moan_min_s > 0:                     # a lone "Mmm." the model hurries through: drawn out, at most 1/0.55x
+            for i, text in enumerate(chunks):
+                w_, l_, t_ = pieces[i]
+                said = [_norm(t) for t in TAG.sub(" ", text).split() if _norm(t)]
+                if said and all(x in FILLERS for x in said) and len(w_) / sr < a.moan_min_s:
+                    f_ = max(0.55, len(w_) / sr / a.moan_min_s)
+                    pieces[i] = (tempo(w_, sr, f_), l_ / f_, t_ / f_)
+        if a.speed != 1.0:                       # slow the speech, not the pauses: they stay as written
+            pieces = [(tempo(w, sr, a.speed), l / a.speed, t / a.speed) for w, l, t in pieces]
+    breaths = load_breaths(a.breaths) if wants and a.breaths else {}
+    n_breath = {"inhale": 0, "exhale": 0}
     for i, (wav, lead, trail) in enumerate(pieces):
         if out is None: out = wav
         else:
@@ -754,6 +802,11 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
             want = wants[i - 1] if wants else 0.0 if re.match(r"\s*\[pause", chunks[i]) else end_pause(chunks[i - 1], **pauses)
             gap_s = max(0.15, want - ptrail - lead) if want else a.gap_s
             gap = room_noise(out, sr, gap_s, tone_level(out, sr, len(out) / sr - 0.06))
+            kind = breath_kind(chunks[i - 1], chunks[i]) if breaths else None
+            if kind and breaths[kind]:
+                h_ = int(0.02 * sr); db_ = 10 * np.log10((out[: len(out) // h_ * h_].reshape(-1, h_).astype(np.float64) ** 2).mean(1) + 1e-12)
+                gap = breath_gap(breaths[kind][n_breath[kind] % len(breaths[kind])], sr, gap, float(np.percentile(db_, 95)), 1.6 if kind == "inhale" else 2.2)
+                n_breath[kind] += 1
             out = xfade(xfade(out, gap, sr, ms=60), wav, sr, ms=60)
     if not a.no_align_trim:
         tail_s = max(3.0, min(5.0, end_pause(chunks[-1], **pauses))) - pieces[-1][2]   # room for a graceful fade-out
