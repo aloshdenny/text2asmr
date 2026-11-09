@@ -6,7 +6,7 @@ A clip that was taken down as confident (working_set.py) but that v8 finds uncer
 the next working_set.py --reload can bring it back. People's own clips (controls) and clips listed in --keep (a batch
 queued on purpose, e.g. targeted brushing / paper rustling) keep their priority.
 
-  python score_queue_v8.py --ckpt D:/t2a/clap_v8/best --pools D:/t2a/pool D:/t2a/pool_yt ... --humans humans/*.jsonl \\
+  python score_queue_v8.py --pools D:/t2a/pool D:/t2a/pool_yt ... --humans humans/*.jsonl \\
       --keep D:/t2a/pool_ytdense_all/targeted_brushing_paper.jsonl --env-file D:/t2a/asmrboard.env --out D:/t2a/v8_scores.jsonl
 """
 from __future__ import annotations
@@ -27,7 +27,8 @@ def safe(uid: str) -> str: return re.sub(r"[^A-Za-z0-9_.-]", "_", uid)
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", type=Path, required=True)
+    ap.add_argument("--ckpt", type=Path, default=Path("D:/t2a/clap_v86/best"),
+                    help="CLAP-ASMR v8.x dir (default: v8.6, the default since 2026-11-01; Hub aoxo/clap-ft-data v8_6_ckpt/best)")
     ap.add_argument("--pools", type=Path, nargs="+", required=True, help="pool dirs (pool.jsonl + pool_*/clips)")
     ap.add_argument("--humans", type=Path, nargs="*", default=[], help="people's label files: their clips keep their priority")
     ap.add_argument("--keep", type=Path, nargs="*", default=[], help="manifests of clips queued on purpose: left alone")

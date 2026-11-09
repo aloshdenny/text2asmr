@@ -84,14 +84,15 @@ def build_rows(a) -> dict[str, list[dict]]:
     for d in a.clips:
         for f in glob.glob(str(d / "pool_*" / "clips" / "*.mp3")): files.setdefault(Path(f).stem, f)
     drop = {u.strip() for f in a.exclude for u in open(f, encoding="utf-8") if u.strip()}
-    fused = {u: p for u, p in ((json.loads(l)["uid"], json.loads(l)["probs"]) for l in open(a.fused, encoding="utf-8")) if u not in drop}
+    dropped = lambda u: u in drop or rec_of(u) in drop      # a list may name uids or whole recordings
+    fused = {u: p for u, p in ((json.loads(l)["uid"], json.loads(l)["probs"]) for l in open(a.fused, encoding="utf-8")) if not dropped(u)}
     # people: one vote per person per clip, over that person's menu
     votes: dict[str, dict[str, tuple[set, set]]] = defaultdict(dict)
     for f in a.humans:
         crowd_file = "crowd" in f.name
         for l in open(f, encoding="utf-8"):
             r = json.loads(l)
-            if not r.get("uid") or r.get("skipped") or r["uid"] in drop: continue
+            if not r.get("uid") or r.get("skipped") or dropped(r["uid"]): continue
             who = r.get("who") or f.stem
             menu = set(r.get("menu") or (LABELS if crowd_file or who.startswith("crowd:") else OLD_MENU))
             votes[r["uid"]][who] = (set(r["labels"]) & set(LABELS), menu)
@@ -112,7 +113,7 @@ def build_rows(a) -> dict[str, list[dict]]:
     full = np.ones(len(LABELS), np.float32)
     for l in (l for f in a.trigger_manifest for l in open(f, encoding="utf-8")):
         r = json.loads(l)
-        if (r.get("info") or {}).get("tier") != 3 or r["uid"] not in fused or rec_of(r["uid"]) in held or r["uid"] in drop: continue
+        if (r.get("info") or {}).get("tier") != 3 or r["uid"] not in fused or rec_of(r["uid"]) in held or dropped(r["uid"]): continue
         rows["trigger"].append({"uid": r["uid"], "path": r["path"], "y": np.array([fused[r["uid"]][c] for c in LABELS], np.float32),
                                 "m": full, "w": 1.0})
     trig = {x["uid"] for x in rows["trigger"]}
@@ -138,13 +139,20 @@ def main() -> int:
     ap.add_argument("--eval-only", action="store_true",
                     help="score --init (a v8 dir with head.pt) on today's val/test people and the external clips; no training")
     ap.add_argument("--external", type=Path, default=None, help="human-labelled trigger clips (clips.json) for the final check")
-    ap.add_argument("--exclude", type=Path, nargs="*", default=[], help="uid lists never to train or evaluate on (content_filter.py)")
+    ap.add_argument("--exclude", type=Path, nargs="*", default=[], help="uid or recording lists never to train or evaluate on (content_filter.py's blocked_uids / blocked_recordings)")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--init-head", action="store_true", help="warm-start the head too (--init is a v8 dir with head.pt)")
+    ap.add_argument("--save-preds", action="store_true", help="--eval-only: also write preds_<split>.npz (uids, P, Y, M) for paired comparisons")
+    ap.add_argument("--voice-mix", type=float, default=0.5,
+                    help="share of no-voice training rows laid under a training voice (sound -12..+6 dB vs voice, labels unioned); "
+                         "0 reproduces v8.6. Two seeds: +0.015/+0.025 physical AP on real held-out clips, +0.07..0.09 on voice-over mixes")
     ap.add_argument("--freeze-tower", action="store_true", help="baseline: train the head on frozen v7 embeddings")
     ap.add_argument("--mix", default="0.25,0.35,0.40", help="batch shares: human, trigger, replay")
     ap.add_argument("--human-weight", type=float, default=3.0)
     ap.add_argument("--pos", type=float, default=0.9); ap.add_argument("--neg", type=float, default=0.1)
     ap.add_argument("--batch", type=int, default=48); ap.add_argument("--max-steps", type=int, default=4000)
+    ap.add_argument("--accum", type=int, default=1, help="micro-batches per optimiser step (--batch is the micro-batch)")
+    ap.add_argument("--max-vram-gb", type=float, default=0, help="cap this process's CUDA memory (0: no cap), for a shared GPU")
     ap.add_argument("--lr", type=float, default=1e-5); ap.add_argument("--head-lr", type=float, default=1e-3)
     ap.add_argument("--text-lr", type=float, default=5e-6); ap.add_argument("--clip-weight", type=float, default=0.5)
     ap.add_argument("--warmup", type=int, default=150); ap.add_argument("--eval-every", type=int, default=250)
@@ -153,7 +161,25 @@ def main() -> int:
     import torch
     from transformers import ClapFeatureExtractor, ClapModel, ClapProcessor
     random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed); dev = "cuda"
+    if a.max_vram_gb:
+        torch.cuda.set_per_process_memory_fraction(min(1.0, a.max_vram_gb * 2 ** 30 / torch.cuda.get_device_properties(0).total_memory))
     rows = build_rows(a)
+    # voice-mix: ASMR sounds are often heard under a voice, but most labelled no-voice rows are clean; lay some over a voice
+    # from another training recording (people's speech rows and replay rows that are speech with no physical sound)
+    VOC = [LABELS.index(c) for c in ("breathing", "kissing", "oral sounds", "moaning", "whispering", "normal speech")]
+    SPK = [LABELS.index(c) for c in ("whispering", "normal speech")]; SIL = LABELS.index("silence / room tone")
+    PHY = [LABELS.index(c) for c in TRIGGERS]
+    voices = [r for r in rows["human_train"] + rows["replay"] if max(r["y"][j] for j in SPK) >= 0.5 and max(r["y"][j] for j in PHY) < 0.5]
+    log(f"voice-mix {a.voice_mix}: {len(voices)} voice sources")
+
+    def lay_over_voice(x, r, rng_):
+        v = voices[rng_.randrange(len(voices))]
+        if rec_of(v["uid"]) == rec_of(r["uid"]): return x, r
+        vx = load_clip(v["path"]); rms = lambda w: float(np.sqrt(np.mean(w ** 2))) + 1e-9
+        g = rms(x) / rms(vx) * 10 ** (-rng_.uniform(-12.0, 6.0) / 20)
+        mx = np.clip(x + vx * g, -1, 1).astype(np.float32); y = np.maximum(r["y"], v["y"]); ms, mv = r["m"] > 0, v["m"] > 0
+        m = (((r["y"] >= 0.5) & ms) | ((v["y"] >= 0.5) & mv) | (ms & mv)).astype(np.float32); y[SIL] = 0.0; m[SIL] = 1.0
+        return mx, {**r, "y": y, "m": m}
     train_sets = [rows["human_train"], rows["trigger"], rows["replay"]]
     mix = np.array([float(x) for x in a.mix.split(",")]); mix = mix / mix.sum()
     for i, s in enumerate(train_sets):
@@ -167,6 +193,7 @@ def main() -> int:
     if a.freeze_tower:
         for p in model.parameters(): p.requires_grad_(False)
     head = torch.nn.Linear(model.config.projection_dim, len(LABELS)).to(dev)
+    if a.init_head: head.load_state_dict(torch.load(a.init / "head.pt", map_location=dev))
     fe = ClapFeatureExtractor.from_pretrained(a.base)
     fb = torch.from_numpy(np.asarray(fe.mel_filters_slaney, dtype=np.float32).T).to(dev)
     win = torch.hann_window(N_FFT, periodic=True, device=dev)
@@ -206,7 +233,10 @@ def main() -> int:
             picks = [train_sets[i][rng.randrange(len(train_sets[i]))] for i in np.random.default_rng(rng.randrange(1 << 30)).choice(3, a.batch, p=mix)]
             xs, keep = [], []
             for r in picks:
-                try: xs.append(load_clip(r["path"])); keep.append(r)
+                try:
+                    x = load_clip(r["path"])
+                    if a.voice_mix and voices and rng.random() < a.voice_mix and max(r["y"][j] for j in VOC) < 0.5: x, r = lay_over_voice(x, r, rng)
+                    xs.append(x); keep.append(r)
                 except Exception: continue
             if not keep: continue
             q.put((torch.from_numpy(np.stack(xs)).pin_memory(), keep))
@@ -236,7 +266,10 @@ def main() -> int:
                 "precision": prec, "recall": rec, "ap": {c: round(v, 3) for c, v in aps.items()}}
 
     def evaluate(step: int, split: str = "val") -> float:
-        rs = rows[f"human_{split}"]; s = score(rs, predict(rs))
+        rs = rows[f"human_{split}"]; P = predict(rs); s = score(rs, P)
+        if a.save_preds:
+            np.savez(a.out / f"preds_{split}.npz", uids=np.array([r["uid"] for r in rs]), P=P,
+                     Y=np.stack([r["y"] for r in rs]), M=np.stack([r["m"] for r in rs]), labels=np.array(LABELS))
         log(f"EVAL {split} step={step} mAP={s['mAP']:.3f} F1={s['f1']:.3f} P={s['precision']:.2f} R={s['recall']:.2f} "
             f"| {' '.join(f'{c}={v:.2f}' for c, v in sorted(s['ap'].items()))}")
         with open(a.out / "eval.jsonl", "a") as fh: fh.write(json.dumps({"step": step, "split": split, **s}) + "\n")
@@ -265,12 +298,8 @@ def main() -> int:
         log("EVAL_ONLY_DONE")
         return 0
 
-    best, step, t0, run, n = -1.0, 0, time.time(), 0.0, 0
-    rng = random.Random(a.seed)
-    model.train()
-    while step < a.max_steps:
-        for g, b in zip(opt.param_groups, base): g["lr"] = b * lr_mult(step)
-        x, rs = q.get(); x = x.to(dev, non_blocking=True)
+    def micro_step(x, rs) -> float:
+        x = x.to(dev, non_blocking=True)
         ae = audio_emb(x, True, rng)
         logits = head(ae * 10.0)
         Y = torch.from_numpy(np.stack([r["y"] for r in rs])).to(dev); M = torch.from_numpy(np.stack([r["m"] for r in rs])).to(dev)
@@ -289,10 +318,21 @@ def main() -> int:
                 same = torch.tensor([[x == y for y in lab] for x in lab], dtype=torch.float32, device=dev)
                 la = (scale * ae[idx] @ te.T).log_softmax(-1); lt = (scale * te @ ae[idx].T).log_softmax(-1)
                 loss = loss + a.clip_weight * (-(la * same).sum(-1) / same.sum(-1) - (lt * same).sum(-1) / same.sum(-1)).mean() / 2
-        opt.zero_grad(set_to_none=True); loss.backward()
+        (loss / a.accum).backward()
+        return loss.item()
+
+    best, step, t0, run, n = -1.0, 0, time.time(), 0.0, 0
+    rng = random.Random(a.seed)
+    model.train()
+    while step < a.max_steps:
+        for g, b in zip(opt.param_groups, base): g["lr"] = b * lr_mult(step)
+        opt.zero_grad(set_to_none=True)
+        for _ in range(a.accum): run += micro_step(*q.get()) / a.accum
         torch.nn.utils.clip_grad_norm_([p for g in groups for p in g["params"]], 1.0); opt.step()
-        step += 1; run += loss.item(); n += 1
-        if step % 50 == 0: log(f"step {step}/{a.max_steps} loss={run / n:.4f} {step / (time.time() - t0):.2f} it/s"); run = n = 0
+        step += 1; n += 1
+        if step % 50 == 0:
+            log(f"step {step}/{a.max_steps} loss={run / n:.4f} {step / (time.time() - t0):.2f} it/s "
+                f"peak {torch.cuda.max_memory_allocated() / 2 ** 30:.1f} GB"); run = n = 0
         if step % a.eval_every == 0 or step == a.max_steps:
             m = evaluate(step)
             if m > best: best = m; save(); log(f"saved best (val mAP={m:.3f}) step={step}")
