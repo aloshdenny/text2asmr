@@ -305,10 +305,14 @@ def load_breaths(folder: str, cued: bool = False) -> dict:
     picked: dict = {"inhale": [], "exhale": []}
     rej = Path(folder) / "rejected.txt"            # clips a listener turned down (e.g. an "exhale" heard as a nasal inhale)
     rejected = {l.split("#")[0].strip() for l in rej.read_text().splitlines()} if rej.exists() else set()
+    acc = Path(folder) / "accepted.txt"            # if present, the only clips used, picked by ear whatever the numbers say
+    accepted = {l.split("#")[0].strip() for l in acc.read_text().splitlines()} - {""} if acc.exists() else set()
     for r in sorted(json.loads(f.read_text()), key=lambda r: -r["dur"]):
         if r["file"] in rejected: continue
-        if not cued and not (r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15): continue
-        if "clap" in r and not plain_breath(r, cued): continue
+        if accepted:
+            if r["file"] not in accepted: continue
+        elif not cued and not (r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15): continue
+        elif "clap" in r and not plain_breath(r, cued): continue
         out[r["kind"]].append(sf.read(Path(folder) / r["file"], dtype="float32")[0]); picked[r["kind"]].append(r["file"])
     log(f"{'cued ' if cued else ''}breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales; first {picked['inhale'][:2]} {picked['exhale'][:1]}")
     return out
@@ -344,13 +348,13 @@ def air_stretch(y: np.ndarray, sr: int, factor: float) -> np.ndarray:
 
 
 def breath_gap(clip: np.ndarray, sr: int, room: np.ndarray, voice_peak_db: float, target_s: float, lead_s: float = 0.35,
-               min_factor: float = 0.625, slow: bool = False, end_pad: float | None = None) -> np.ndarray:
+               min_factor: float = 0.625, slow: bool = False, end_pad: float | None = None, under_db: float = 14.0) -> np.ndarray:
     """Room tone with a breath mixed in, `lead_s` after the words: drawn out towards `target_s` (0 = its natural
-    length; at most 1/min_factor times), 14 dB under the voice, faded so it starts and ends inside the room."""
+    length; at most 1/min_factor times), `under_db` under the voice, faded so it starts and ends inside the room."""
     y = clip.copy()
     if target_s and len(y) / sr < target_s: y = air_stretch(y, sr, max(min_factor, len(y) / sr / target_s))
     h = int(0.02 * sr); db = 10 * np.log10((y[: len(y) // h * h].reshape(-1, h).astype(np.float64) ** 2).mean(1) + 1e-12)
-    y = y * 10 ** ((voice_peak_db - 14.0 - db.max()) / 20)
+    y = y * 10 ** ((voice_peak_db - under_db - db.max()) / 20)
     n_in, n_out = int(0.08 * sr), int(0.25 * sr)
     if slow: n_in, n_out = int(0.35 * len(y)), int(0.45 * len(y))   # a slow breath swells and dies away, not a gasp
     y[:n_in] *= np.linspace(0, 1, n_in); y[-n_out:] *= np.linspace(1, 0, n_out)
@@ -712,6 +716,7 @@ def main() -> int:
     ap.add_argument("--cue-breaths", default="", help="find_cued_breaths_v2.py folder: slow breaths for the slots after a breathing cue")
     ap.add_argument("--cue-max-stretch", type=float, default=1.6, help="draw a --cue-breaths clip out at most this much (1.25 keeps it a breath to CLAP)")
     ap.add_argument("--cue-fade", choices=["slow", "short"], default="slow", help="fades on a --cue-breaths clip: slow swell/fade, or 80/250 ms edges")
+    ap.add_argument("--cue-inhale-under-db", type=float, default=14.0, help="a --cue-breaths inhale's loudest 20 ms this far under the voice peak (a 2-6 kHz hiss reads louder than it measures)")
     ap.add_argument("--cue-breath-s", type=float, default=0.0, help="after a breathing cue (\"Breathe in slowly.\"), draw the inhale out to this long, the exhale 1.4x (0 = as --breath-s)")
     ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
     ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
@@ -884,7 +889,7 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
                 tgt = (a.cue_breath_s if cued and a.cue_breath_s else a.breath_s) * (1.0 if kind == "inhale" else 1.4)
                 if cued and cue_pool[kind]:         # a real slow breath: CLAP keeps it a breath up to ~1.25x, short fades
                     clip = cue_pool[kind][0]; cue_pool[kind] = cue_pool[kind][1:] + cue_pool[kind][:1]
-                    gap = breath_gap(clip, sr, gap, peak, tgt, min_factor=1 / a.cue_max_stretch, slow=a.cue_fade == "slow")
+                    gap = breath_gap(clip, sr, gap, peak, tgt, min_factor=1 / a.cue_max_stretch, slow=a.cue_fade == "slow", under_db=a.cue_inhale_under_db if kind == "inhale" else 14.0)
                 else:
                     clip = breaths[kind][n_breath[kind] % len(breaths[kind])]
                     gap = breath_gap(clip, sr, gap, peak, tgt, slow=cued, end_pad=0.3 if cut_s else None)   # tag: breathe, then speak
