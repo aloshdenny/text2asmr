@@ -9,6 +9,9 @@ fabric-like breath at the [breathing] tag (11-09). Per clip:
   slope_db  loudness of the last third minus the first third: an inhale swells, an exhale (a sigh) dies away
   low_frac  share of the energy under 1 kHz: a throaty or voiced breath sits low, plain air sits high
   tone_db   a steady narrow peak over the noise: a whistle
+  hiss_frac share of the energy at 2-6 kHz, where the ear is most sensitive: all of it there reads as a kettle
+  hi_frac   share above 2 kHz, and vowel_db, how far the strongest 100 Hz band (0.6-5 kHz) stands over the valleys
+            either side: a breath with most of its energy low and one resonance sounds like a whispered vowel, a moan
 CPU only (the clips are short and few).
 
   python score_breaths_v2.py --pools D:/t2a/t2av2/breaths_raw/soundkitten D:/t2a/t2av2/breaths_raw/Qarnivore
@@ -35,8 +38,16 @@ def envelope(y: np.ndarray, sr: int) -> dict:
     db = 10 * np.log10((y[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
     k = max(1, n // 3)
     spec = np.abs(np.fft.rfft(y * np.hanning(len(y)))) ** 2; fq = np.fft.rfftfreq(len(y), 1 / sr)
+    tot = spec[fq >= 80].sum()
     out = {"slope_db": round(float(db[-k:].mean() - db[:k].mean()), 1),
-           "low_frac": round(float(spec[(fq >= 80) & (fq < 1000)].sum() / spec[fq >= 80].sum()), 3)}
+           "low_frac": round(float(spec[(fq >= 80) & (fq < 1000)].sum() / tot), 3)}
+    # hiss_frac: a guided inhale with 88% here was heard as "a boiling kettle"; approved ones are 0.15-0.56 (11-10)
+    out["hiss_frac"] = round(float(spec[(fq >= 2000) & (fq < 6000)].sum() / tot), 3)
+    out["hi_frac"] = round(float(spec[fq >= 2000].sum() / tot), 3)
+    # vowel_db: soundkitten's inhale_02 (hi_frac 0.11, a 1.5-1.8 kHz peak 13.7 dB over its valleys) was heard as a
+    # moan; the approved slow breaths are 6-10 dB (11-10)
+    bands = 10 * np.log10(np.array([spec[(fq >= f0) & (fq < f0 + 100)].sum() for f0 in range(0, 8000, 100)]) + 1e-20)
+    out["vowel_db"] = round(float(max(bands[k_] - max(bands[k_ - 6:k_ - 2].min(), bands[k_ + 3:k_ + 7].min()) for k_ in range(6, 50))), 1) if sr >= 16000 else 0.0
     # tone_db: how far the strongest 1-10 kHz bin stands over the median, in the louder half of the frames. Plain air
     # is 20-31 dB; a 0.88 s soundkitten inhale at 39 dB (a steady 3.3 kHz peak) was heard as a whistle (11-09)
     n_, h_ = 1024, 256

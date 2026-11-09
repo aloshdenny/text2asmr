@@ -318,6 +318,47 @@ def load_breaths(folder: str, cued: bool = False) -> dict:
     return out
 
 
+def ref_voice(path: str) -> tuple[str | None, float | None]:
+    """("female" | "male" | None, median f0) from the reference clip's voiced frames, to pick stand-in breaths.
+    A whisper has no pitch to go by: None."""
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    y, sr = sf.read(path, dtype="float32")
+    if y.ndim > 1: y = y.mean(1)
+    if sr != 16000: y = resample_poly(y, 16000, sr).astype(np.float32); sr = 16000
+    n = int(0.04 * sr); f0s = []
+    fr = [y[i:i + n] for i in range(0, len(y) - n, n // 2)]
+    en = np.array([float((x ** 2).sum()) for x in fr]) if fr else np.zeros(0)
+    for x, e in zip(fr, en):
+        if e < np.percentile(en, 40): continue
+        x = x - x.mean(); ac = np.correlate(x, x, "full")[n - 1:]; ac /= ac[0] + 1e-12
+        lo, hi = int(sr / 400), int(sr / 70); k = int(np.argmax(ac[lo:hi])) + lo
+        if ac[k] >= 0.6: f0s.append(sr / k)
+    if len(f0s) < 10: return None, None                       # under ~0.2 s voiced: a whisper
+    f0 = float(np.median(f0s))
+    return ("female" if f0 >= 160 else "male" if f0 <= 145 else None), round(f0, 1)
+
+
+def default_breaths(a, ref: str | None) -> None:
+    """Fill --breaths / --cue-breaths the caller left empty from --default-breaths/<voice>/{raw,cued}: breaths
+    Alosh approved by ear in the story renders (11-10): soundkitten's catch-breaths with two other women's guided
+    breaths for female voices, Qarnivore's for male ones. --breath-voice auto picks by the reference's pitch. When
+    a set is used, the settings it was approved with are the defaults: natural lengths, short fades, the slow inhale
+    at a [breathing] tag."""
+    voice = a.breath_voice
+    if voice == "auto":
+        voice, f0 = ref_voice(ref) if ref and Path(ref).exists() else (None, None)
+        if voice: log(f"breaths: reference pitch {f0} Hz -> {voice} stand-in breaths")
+        elif not (a.breaths and a.cue_breaths): log(f"breaths: can't tell the voice from the reference ({'whispered' if f0 is None else f'{f0} Hz'}); pass --breath-voice female|male for stand-in breaths")
+    used = False
+    if voice in ("female", "male"):
+        root = Path(a.default_breaths) / voice
+        if not a.breaths and (root / "raw").exists(): a.breaths = str(root / "raw"); used = True
+        if not a.cue_breaths and (root / "cued").exists(): a.cue_breaths = str(root / "cued"); used = True
+    for k, approved, old in [("breath_s", 0.0, 1.2), ("cue_fade", "short", "slow"), ("tag_breath", "cue", "raw")]:
+        if getattr(a, k) is None: setattr(a, k, approved if used else old)
+
+
 def plain_breath(r: dict, cued: bool = False) -> bool:
     """A clip score_breaths_v2.py found to be plain air: CLAP v8.6 sure it is breathing and not a moan, mouth sound or
     mic/fabric noise; most energy above 1 kHz (a throaty breath read as raspy, a voiced "ahh" as a moan) but not all of
@@ -326,10 +367,12 @@ def plain_breath(r: dict, cued: bool = False) -> bool:
     be speech; only its inhales keep the 1 kHz rule (a slow mouth exhale sits lower)."""
     c = r["clap"]; g = lambda k: c.get(k, 0.0)
     if r.get("tone_db", 0.0) > 35.0: return False           # a steady narrow peak: heard as a whistle (11-09)
+    if r.get("hiss_frac", 0.0) > 0.8: return False          # nearly all at 2-6 kHz: heard as a boiling kettle (11-10)
+    if r.get("hi_frac", 1.0) < 0.25 and r.get("vowel_db", 0.0) > 12.5: return False   # low with one resonance: a moan (11-10)
     if cued:
         ok = (g("breathing") >= 0.9 and g("moaning") <= 0.05 and g("oral sounds") <= 0.05 and g("whispering") <= 0.1
               and g("normal speech") <= 0.1 and g("microphone touching") <= 0.05 and g("fabric rustling") <= 0.05)
-        return ok and (r["low_frac"] <= 0.3 if r["kind"] == "inhale" else r["slope_db"] <= -4.0)
+        return ok and (r["low_frac"] <= 0.5 if r["kind"] == "inhale" else r["slope_db"] <= -4.0)   # approved c05: 0.43
     ok = (g("breathing") >= 0.9 and g("moaning") <= 0.05 and g("oral sounds") <= 0.05 and g("whispering") <= 0.1
           and g("microphone touching") <= 0.05 and g("fabric rustling") <= 0.05 and 0.05 <= r["low_frac"] <= 0.3)
     return ok and (r["kind"] == "inhale" or r["slope_db"] <= -4.0)
@@ -712,12 +755,14 @@ def main() -> int:
     ap.add_argument("--ellipsis-tag", type=float, default=0.0,
                     help="pause tag (s) written after each '...' in the model's text, so it leaves a gap there (0 = off)")
     ap.add_argument("--pause-scale", type=float, default=1.0, help="with --phrases, scale the pauses between phrases (breathing holds stay)")
-    ap.add_argument("--breath-s", type=float, default=1.2, help="draw inhales out to this long, exhales 1.4x that (0 = natural length)")
+    ap.add_argument("--breath-s", type=float, default=None, help="draw inhales out to this long, exhales 1.4x that (0 = natural length; default 0 with a --default-breaths set, else 1.2)")
+    ap.add_argument("--breath-voice", choices=["auto", "female", "male", "off"], default="auto", help="with --phrases, stand-in breaths from --default-breaths for whatever --breaths/--cue-breaths leave empty; auto = by the reference's pitch")
+    ap.add_argument("--default-breaths", default=r"D:\t2a\t2av2\breaths_default", help="folder with female/ and male/, each raw/ (catch-breaths) and cued/ (slow breaths)")
     ap.add_argument("--cue-breaths", default="", help="find_cued_breaths_v2.py folder: slow breaths for the slots after a breathing cue")
     ap.add_argument("--cue-max-stretch", type=float, default=1.6, help="draw a --cue-breaths clip out at most this much (1.25 keeps it a breath to CLAP)")
-    ap.add_argument("--cue-fade", choices=["slow", "short"], default="slow", help="fades on a --cue-breaths clip: slow swell/fade, or 80/250 ms edges")
+    ap.add_argument("--cue-fade", choices=["slow", "short"], default=None, help="fades on a --cue-breaths clip: slow swell/fade, or 80/250 ms edges (default short with a --default-breaths set, else slow)")
     ap.add_argument("--cue-inhale-under-db", type=float, default=14.0, help="a --cue-breaths inhale's loudest 20 ms this far under the voice peak (a 2-6 kHz hiss reads louder than it measures)")
-    ap.add_argument("--tag-breath", choices=["raw", "cue"], default="raw", help="breath for a [breathing] tag: one from --breaths, or the first --cue-breaths clip (soundkitten's own inhale_02 has a 1.6 kHz resonance, heard as a moan, 11-10)")
+    ap.add_argument("--tag-breath", choices=["raw", "cue"], default=None, help="breath for a [breathing] tag: one from --breaths, or the first --cue-breaths clip (default cue with a --default-breaths set, else raw; soundkitten's own inhale_02 has a 1.6 kHz resonance, heard as a moan, 11-10)")
     ap.add_argument("--cue-breath-s", type=float, default=0.0, help="after a breathing cue (\"Breathe in slowly.\"), draw the inhale out to this long, the exhale 1.4x (0 = as --breath-s)")
     ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
     ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
@@ -734,6 +779,7 @@ def main() -> int:
     pauses = dict(sentence_pause=a.sentence_pause, ellipsis_pause=a.ellipsis_pause, breath_cues=not a.no_breath_cues)
     if a.restitch:                                           # re-stitch saved takes with the current post-processing
         meta = json.loads((a.restitch / "takes.json").read_text())
+        a.ref = a.ref or meta.get("ref")
         chunks, pieces = [c["text"] for c in meta["chunks"]], []
         for i, c in enumerate(meta["chunks"]):
             raw, sr = sf.read(a.restitch / c["file"], dtype="float32")
@@ -860,6 +906,7 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
                     pieces[i] = (tempo(w_, sr, f_), l_ / f_, t_ / f_)
         if a.speed != 1.0:                       # slow the speech, not the pauses: they stay as written
             pieces = [(tempo(w, sr, a.speed), l / a.speed, t / a.speed) for w, l, t in pieces]
+    if wants: default_breaths(a, a.ref)
     breaths = load_breaths(a.breaths) if wants and a.breaths else {}
     cue_pool = load_breaths(a.cue_breaths, cued=True) if breaths and a.cue_breaths else {"inhale": [], "exhale": []}
     n_breath = {"inhale": 0, "exhale": 0}
