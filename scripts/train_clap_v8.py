@@ -143,6 +143,9 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--init-head", action="store_true", help="warm-start the head too (--init is a v8 dir with head.pt)")
     ap.add_argument("--save-preds", action="store_true", help="--eval-only: also write preds_<split>.npz (uids, P, Y, M) for paired comparisons")
+    ap.add_argument("--voice-mix", type=float, default=0.5,
+                    help="share of no-voice training rows laid under a training voice (sound -12..+6 dB vs voice, labels unioned); "
+                         "0 reproduces v8.6. Two seeds: +0.015/+0.025 physical AP on real held-out clips, +0.07..0.09 on voice-over mixes")
     ap.add_argument("--freeze-tower", action="store_true", help="baseline: train the head on frozen v7 embeddings")
     ap.add_argument("--mix", default="0.25,0.35,0.40", help="batch shares: human, trigger, replay")
     ap.add_argument("--human-weight", type=float, default=3.0)
@@ -161,6 +164,22 @@ def main() -> int:
     if a.max_vram_gb:
         torch.cuda.set_per_process_memory_fraction(min(1.0, a.max_vram_gb * 2 ** 30 / torch.cuda.get_device_properties(0).total_memory))
     rows = build_rows(a)
+    # voice-mix: ASMR sounds are often heard under a voice, but most labelled no-voice rows are clean; lay some over a voice
+    # from another training recording (people's speech rows and replay rows that are speech with no physical sound)
+    VOC = [LABELS.index(c) for c in ("breathing", "kissing", "oral sounds", "moaning", "whispering", "normal speech")]
+    SPK = [LABELS.index(c) for c in ("whispering", "normal speech")]; SIL = LABELS.index("silence / room tone")
+    PHY = [LABELS.index(c) for c in TRIGGERS]
+    voices = [r for r in rows["human_train"] + rows["replay"] if max(r["y"][j] for j in SPK) >= 0.5 and max(r["y"][j] for j in PHY) < 0.5]
+    log(f"voice-mix {a.voice_mix}: {len(voices)} voice sources")
+
+    def lay_over_voice(x, r, rng_):
+        v = voices[rng_.randrange(len(voices))]
+        if rec_of(v["uid"]) == rec_of(r["uid"]): return x, r
+        vx = load_clip(v["path"]); rms = lambda w: float(np.sqrt(np.mean(w ** 2))) + 1e-9
+        g = rms(x) / rms(vx) * 10 ** (-rng_.uniform(-12.0, 6.0) / 20)
+        mx = np.clip(x + vx * g, -1, 1).astype(np.float32); y = np.maximum(r["y"], v["y"]); ms, mv = r["m"] > 0, v["m"] > 0
+        m = (((r["y"] >= 0.5) & ms) | ((v["y"] >= 0.5) & mv) | (ms & mv)).astype(np.float32); y[SIL] = 0.0; m[SIL] = 1.0
+        return mx, {**r, "y": y, "m": m}
     train_sets = [rows["human_train"], rows["trigger"], rows["replay"]]
     mix = np.array([float(x) for x in a.mix.split(",")]); mix = mix / mix.sum()
     for i, s in enumerate(train_sets):
@@ -214,7 +233,10 @@ def main() -> int:
             picks = [train_sets[i][rng.randrange(len(train_sets[i]))] for i in np.random.default_rng(rng.randrange(1 << 30)).choice(3, a.batch, p=mix)]
             xs, keep = [], []
             for r in picks:
-                try: xs.append(load_clip(r["path"])); keep.append(r)
+                try:
+                    x = load_clip(r["path"])
+                    if a.voice_mix and voices and rng.random() < a.voice_mix and max(r["y"][j] for j in VOC) < 0.5: x, r = lay_over_voice(x, r, rng)
+                    xs.append(x); keep.append(r)
                 except Exception: continue
             if not keep: continue
             q.put((torch.from_numpy(np.stack(xs)).pin_memory(), keep))
