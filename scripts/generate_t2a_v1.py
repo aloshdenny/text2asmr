@@ -471,7 +471,7 @@ def end_pause(text: str, sentence_pause: float, ellipsis_pause: float, breath_cu
     return g["min"] if g else 0.0
 
 
-def load(device: str, adapter: str | None):
+def load(device: str, adapter: str | None, flow: str | None = None):
     from chatterbox.tts import ChatterboxTTS
     if device == "mps":                                  # chatterbox checkpoints are saved on cuda; map them
         _load = torch.load
@@ -485,6 +485,12 @@ def load(device: str, adapter: str | None):
             path = Path(snapshot_download(adapter, allow_patterns=["adapter/*"])) / "adapter"
         model.t3.tfmr = PeftModel.from_pretrained(model.t3.tfmr, str(path)).merge_and_unload()
         log(f"adapter merged from {adapter}")
+    if flow:                                             # T2A v2: S3Gen flow fine-tuned on cleaned ASMR speech
+        from huggingface_hub import hf_hub_download
+        from safetensors.torch import load_file
+        path = Path(flow) if Path(flow).exists() else Path(hf_hub_download(flow, "s3gen_flow/flow.safetensors"))
+        model.s3gen.flow.load_state_dict(load_file(str(path), device=str(model.device)))
+        log(f"S3Gen flow loaded from {flow}")
     model.t3.eval()
     return model
 
@@ -499,6 +505,8 @@ def main() -> int:
     ap.add_argument("--batch", type=Path, default=None,
                     help="jsonl of {ref, script, out}: render each with one loaded model (rows whose out exists are skipped)")
     ap.add_argument("--adapter", default="aoxo/text2asmr-t3-v2", help="HF repo or local dir; '' for the base model")
+    ap.add_argument("--flow", default="", help="S3Gen flow weights: a flow.safetensors, or an HF repo holding s3gen_flow/flow.safetensors "
+                                               "(T2A v2: aoxo/text2asmr-t2a-v2); '' keeps Chatterbox's own")
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--max-chunk-s", type=float, default=18.0)
     ap.add_argument("--temperature", type=float, default=0.65, help="lower = fewer garbled/odd words")
@@ -537,7 +545,7 @@ def main() -> int:
         finish(assemble(pieces, chunks, sr, a, pauses), sr, a, perth.PerthImplicitWatermarker())
         return 0
     if a.batch:                                              # many scripts, one model load
-        model = load(a.device, a.adapter or None)
+        model = load(a.device, a.adapter or None, a.flow or None)
         for line in open(a.batch, encoding="utf-8"):
             r = json.loads(line)
             if Path(r["out"]).exists(): continue
@@ -548,7 +556,7 @@ def main() -> int:
         log("BATCH_DONE")
         return 0
     if not (a.ref and a.script and a.out): ap.error("--ref, --script and --out are required unless --restitch or --batch is given")
-    render(load(a.device, a.adapter or None), a, pauses)
+    render(load(a.device, a.adapter or None, a.flow or None), a, pauses)
     return 0
 
 
@@ -592,7 +600,7 @@ def render(model, a, pauses: dict) -> None:
         for j in range(max(1, a.candidates, a.max_candidates)):
             if j: torch.manual_seed(a.seed + 7919 * j + 104729 * i)   # take 0 continues the --seed stream exactly
             with torch.inference_mode():
-                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=520, temperature=temp,
+                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=520 if a.max_chunk_s <= 18 else int(a.max_chunk_s * 29), temperature=temp,
                                         cfg_weight=a.cfg, repetition_penalty=a.rep_penalty, min_p=0.05, top_p=1.0)[0]
                 st = drop_invalid_tokens(st); st = st[st < 6561].to(model.device)
                 raw, _ = model.s3gen.inference(speech_tokens=st, ref_dict=model.conds.gen)
