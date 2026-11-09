@@ -24,8 +24,9 @@ def frames_db(x: np.ndarray, sr: int) -> np.ndarray:
     return 10 * np.log10((x[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
 
 
-def breaths_in(x16: np.ndarray, entries: list[dict]) -> list[dict]:
-    """Candidates in the silences between consecutive words."""
+def breaths_in(x16: np.ndarray, entries: list[dict], over: float = 8.0, bridge: float = 0.06) -> list[dict]:
+    """Candidates in the silences between consecutive words: `over` dB above the floor, holes up to `bridge` s
+    bridged (a slow breath dips between its pulls; 6 dB / 0.15 s keeps it whole)."""
     words = sorted((e for e in entries if e.get("type") == "word"), key=lambda e: float(e["start"]))
     db = frames_db(x16, SR16); voice = float(np.percentile(db[db > np.percentile(db, 50)], 90)) if len(db) else 0.0
     out = []
@@ -35,12 +36,12 @@ def breaths_in(x16: np.ndarray, entries: list[dict]) -> list[dict]:
         a, b = int(g0 / HOP), min(len(db), int(g1 / HOP))
         if b <= a: continue
         floor = float(np.percentile(db[max(0, a - 250): b + 250], 10))
-        on = (db[a:b] > floor + 8) & (db[a:b] < voice - 8)
+        on = (db[a:b] > floor + over) & (db[a:b] < voice - 8); k = max(1, int(round(bridge / HOP)))
         i = 0
         while i < len(on):
             if not on[i]: i += 1; continue
             j = i
-            while j < len(on) and (on[j] or (j + 3 < len(on) and on[j:j + 3].any())): j += 1
+            while j < len(on) and (on[j] or (j + k < len(on) and on[j:j + k].any())): j += 1
             t0, t1 = g0 + i * HOP, g0 + j * HOP
             i = j
             if not 0.35 <= t1 - t0 <= 2.5: continue
@@ -66,6 +67,9 @@ def main() -> int:
     ap.add_argument("--roles", required=True, help="creator@repo,...")
     ap.add_argument("--max-recs", type=int, default=12)
     ap.add_argument("--keep", type=int, default=30, help="clips of each kind per creator")
+    ap.add_argument("--over-floor", type=float, default=8.0, help="dB above the local floor that counts as breath")
+    ap.add_argument("--bridge", type=float, default=0.06, help="bridge quieter holes up to this long (s)")
+    ap.add_argument("--min-dur", type=float, default=0.0, help="keep only clips at least this long (s)")
     ap.add_argument("--atten-lim", type=float, default=0.0, help="DeepFilterNet limit in dB (0 = leave the breath uncleaned)")
     a = ap.parse_args()
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -85,7 +89,7 @@ def main() -> int:
             p = hf_hub_download(repo, f, repo_type="dataset", local_dir=str(a.out / "dl"))
             x48 = decode48(p); os.remove(p)
             x16 = AF.resample(torch.from_numpy(x48), SR48, SR16).numpy()
-            found = breaths_in(x16, entries)
+            found = [c for c in breaths_in(x16, entries, a.over_floor, a.bridge) if c["dur"] >= a.min_dur]
             for c in found:
                 seg = x48[int(max(0, c["start"] - 1.0) * SR48): int((c["end"] + 1.0) * SR48)]
                 y = enhance(dfm, dfs, torch.from_numpy(seg)[None], atten_lim_db=a.atten_lim).squeeze(0).float() if a.atten_lim else torch.from_numpy(seg)

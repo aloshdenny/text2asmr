@@ -295,7 +295,7 @@ def breath_kind(text: str, next_text: str) -> str | None:
     return {4.0: "inhale", 5.0: "exhale"}.get(secs) or ("inhale" if re.match(r"\s*\[breathing\]", next_text) else None)
 
 
-def load_breaths(folder: str) -> dict:
+def load_breaths(folder: str, cued: bool = False) -> dict:
     """{kind: [clips]} from find_breaths_v2.py, longest first; only clearly airy ones (a hum or a murmur also lands
     between words). The model does not breathe on cue, so these are the creator's own."""
     import json, soundfile as sf
@@ -307,18 +307,24 @@ def load_breaths(folder: str) -> dict:
     rejected = {l.split("#")[0].strip() for l in rej.read_text().splitlines()} if rej.exists() else set()
     for r in sorted(json.loads(f.read_text()), key=lambda r: -r["dur"]):
         if r["file"] in rejected: continue
-        if not (r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15): continue
-        if "clap" in r and not plain_breath(r): continue
+        if not cued and not (r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15): continue
+        if "clap" in r and not plain_breath(r, cued): continue
         out[r["kind"]].append(sf.read(Path(folder) / r["file"], dtype="float32")[0]); picked[r["kind"]].append(r["file"])
-    log(f"breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales; first {picked['inhale'][:2]} {picked['exhale'][:1]}")
+    log(f"{'cued ' if cued else ''}breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales; first {picked['inhale'][:2]} {picked['exhale'][:1]}")
     return out
 
 
-def plain_breath(r: dict) -> bool:
+def plain_breath(r: dict, cued: bool = False) -> bool:
     """A clip score_breaths_v2.py found to be plain air: CLAP v8.6 sure it is breathing and not a moan, mouth sound or
     mic/fabric noise; most energy above 1 kHz (a throaty breath read as raspy, a voiced "ahh" as a moan) but not all of
-    it (a word's trailing "s"). An exhale must also die away: the ones that swell or hold were heard as nasal inhales."""
+    it (a word's trailing "s"). An exhale must also die away: the ones that swell or hold were heard as nasal inhales.
+    A slow breath for the slots after a cue (find_cued_breaths_v2.py, or a longer find_breaths_v2.py harvest) must not
+    be speech; only its inhales keep the 1 kHz rule (a slow mouth exhale sits lower)."""
     c = r["clap"]; g = lambda k: c.get(k, 0.0)
+    if cued:
+        ok = (g("breathing") >= 0.9 and g("moaning") <= 0.05 and g("oral sounds") <= 0.05 and g("whispering") <= 0.1
+              and g("normal speech") <= 0.1 and g("microphone touching") <= 0.05 and g("fabric rustling") <= 0.05)
+        return ok and (r["low_frac"] <= 0.3 if r["kind"] == "inhale" else r["slope_db"] <= -4.0)
     ok = (g("breathing") >= 0.9 and g("moaning") <= 0.05 and g("oral sounds") <= 0.05 and g("whispering") <= 0.1
           and g("microphone touching") <= 0.05 and g("fabric rustling") <= 0.05 and 0.05 <= r["low_frac"] <= 0.3)
     return ok and (r["kind"] == "inhale" or r["slope_db"] <= -4.0)
@@ -336,20 +342,40 @@ def air_stretch(y: np.ndarray, sr: int, factor: float) -> np.ndarray:
     return librosa.istft(X, hop_length=256, n_fft=1024, length=int(len(y) / factor)).astype(np.float32)
 
 
-def breath_gap(clip: np.ndarray, sr: int, room: np.ndarray, voice_peak_db: float, target_s: float, lead_s: float = 0.35) -> np.ndarray:
+def breath_gap(clip: np.ndarray, sr: int, room: np.ndarray, voice_peak_db: float, target_s: float, lead_s: float = 0.35,
+               min_factor: float = 0.625, slow: bool = False, end_pad: float | None = None) -> np.ndarray:
     """Room tone with a breath mixed in, `lead_s` after the words: drawn out towards `target_s` (0 = its natural
-    length; at most 1.6x), 14 dB under the voice, faded so it starts and ends inside the room."""
+    length; at most 1/min_factor times), 14 dB under the voice, faded so it starts and ends inside the room."""
     y = clip.copy()
-    if target_s and len(y) / sr < target_s: y = air_stretch(y, sr, max(0.625, len(y) / sr / target_s))
+    if target_s and len(y) / sr < target_s: y = air_stretch(y, sr, max(min_factor, len(y) / sr / target_s))
     h = int(0.02 * sr); db = 10 * np.log10((y[: len(y) // h * h].reshape(-1, h).astype(np.float64) ** 2).mean(1) + 1e-12)
     y = y * 10 ** ((voice_peak_db - 14.0 - db.max()) / 20)
     n_in, n_out = int(0.08 * sr), int(0.25 * sr)
+    if slow: n_in, n_out = int(0.35 * len(y)), int(0.45 * len(y))   # a slow breath swells and dies away, not a gasp
     y[:n_in] *= np.linspace(0, 1, n_in); y[-n_out:] *= np.linspace(1, 0, n_out)
     a0 = int(lead_s * sr)
+    if end_pad is not None: a0 = max(a0, len(room) - len(y) - int(end_pad * sr))   # ends just before the next words
     out = room.copy()
     if a0 + len(y) > len(out): out = np.concatenate([out, room_noise(room, sr, (a0 + len(y) - len(out)) / sr + 0.3, float(np.sqrt(np.mean(room ** 2))))])
     out[a0: a0 + len(y)] += y
     return out.astype(np.float32)
+
+
+def after_event(wav: np.ndarray, sr: int, max_s: float = 2.0) -> int | None:
+    """Sample 0.1 s before the words in a chunk that opens with a vocal event: the end of the first quiet run of
+    0.4 s or more (within 12 dB of the chunk's floor) that follows some sound, inside the first `max_s` s."""
+    h = int(0.01 * sr); n = min(len(wav) // h, int(max_s / 0.01))
+    if n < 50: return None
+    db = 10 * np.log10((wav[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
+    floor = float(np.percentile(10 * np.log10((wav[: len(wav) // h * h].reshape(-1, h).astype(np.float64) ** 2).mean(1) + 1e-12), 5))
+    quiet = db < floor + 12; heard = False; i = 0
+    while i < n:
+        if not quiet[i]: heard = True; i += 1; continue
+        j = i
+        while j < len(quiet) and quiet[j]: j += 1
+        if heard and (j - i) * 0.01 >= 0.4 and j < n: return max(0, (j - 10) * h)
+        i = j
+    return None
 
 
 def releases(word: str) -> bool:
@@ -682,6 +708,8 @@ def main() -> int:
                     help="pause tag (s) written after each '...' in the model's text, so it leaves a gap there (0 = off)")
     ap.add_argument("--pause-scale", type=float, default=1.0, help="with --phrases, scale the pauses between phrases (breathing holds stay)")
     ap.add_argument("--breath-s", type=float, default=1.2, help="draw inhales out to this long, exhales 1.4x that (0 = natural length)")
+    ap.add_argument("--cue-breaths", default="", help="find_cued_breaths_v2.py folder: slow breaths for the slots after a breathing cue")
+    ap.add_argument("--cue-breath-s", type=float, default=0.0, help="after a breathing cue (\"Breathe in slowly.\"), draw the inhale out to this long, the exhale 1.4x (0 = as --breath-s)")
     ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
     ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
     ap.add_argument("--phrases", action="store_true",
@@ -824,6 +852,7 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
         if a.speed != 1.0:                       # slow the speech, not the pauses: they stay as written
             pieces = [(tempo(w, sr, a.speed), l / a.speed, t / a.speed) for w, l, t in pieces]
     breaths = load_breaths(a.breaths) if wants and a.breaths else {}
+    cue_pool = load_breaths(a.cue_breaths, cued=True) if breaths and a.cue_breaths else {"inhale": [], "exhale": []}
     n_breath = {"inhale": 0, "exhale": 0}
     for i, (wav, lead, trail) in enumerate(pieces):
         if out is None: out = wav
@@ -832,12 +861,28 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
             # the long breathing holds are timed by the script and stay; the pauses between phrases scale
             if wants: want = wants[i - 1] * (a.pause_scale if wants[i - 1] < 3.0 else 1.0)
             else: want = 0.0 if re.match(r"\s*\[pause", chunks[i]) else end_pause(chunks[i - 1], **pauses)
-            gap_s = max(0.15, want - ptrail - lead) if want else a.gap_s
-            gap = room_noise(out, sr, gap_s, tone_level(out, sr, len(out) / sr - 0.06))
             kind = breath_kind(chunks[i - 1], chunks[i]) if breaths else None
+            if kind and breaths[kind] and TAG.match(chunks[i].lstrip()):
+                # a phrase that opens with a tag keeps the model's go at it ("[breathing] Your hands..."): a click or
+                # a moan and the event pause, just after the real breath (heard as "moans" / "weird", 11-09). The
+                # real breath stands in for it, so the phrase starts at its words
+                cut = after_event(wav, sr); cut_s = 0.0
+                if cut: wav = wav[cut:]; lead = 0.1; cut_s = cut / sr      # the pause keeps its length
+            else: cut_s = 0.0
+            gap_s = max(0.15, want - ptrail - lead + cut_s) if want else a.gap_s
+            gap = room_noise(out, sr, gap_s, tone_level(out, sr, len(out) / sr - 0.06))
             if kind and breaths[kind]:
                 h_ = int(0.02 * sr); db_ = 10 * np.log10((out[: len(out) // h_ * h_].reshape(-1, h_).astype(np.float64) ** 2).mean(1) + 1e-12)
-                gap = breath_gap(breaths[kind][n_breath[kind] % len(breaths[kind])], sr, gap, float(np.percentile(db_, 95)), a.breath_s * (1.0 if kind == "inhale" else 1.4))
+                cued = wants[i - 1] >= 3.0          # "Breathe in slowly." / "And let it out.": a slow breath
+                peak = float(np.percentile(db_, 95))
+                # after a cue: the creator's own slowest plain breath if there is one, drawn out towards
+                # --cue-breath-s with a slow swell and fade. Never past 1.6x: CLAP stops hearing a breath beyond
+                # that (brushing / scratching), and a 3-4x stretch of a catch-breath still read as a quick gasp
+                tgt = (a.cue_breath_s if cued and a.cue_breath_s else a.breath_s) * (1.0 if kind == "inhale" else 1.4)
+                if cued and cue_pool[kind]:
+                    clip = cue_pool[kind][0]; cue_pool[kind] = cue_pool[kind][1:] + cue_pool[kind][:1]
+                else: clip = breaths[kind][n_breath[kind] % len(breaths[kind])]
+                gap = breath_gap(clip, sr, gap, peak, tgt, slow=cued, end_pad=0.3 if cut_s else None)   # tag: breathe, then speak
                 n_breath[kind] += 1
             out = xfade(xfade(out, gap, sr, ms=60), wav, sr, ms=60)
     if not a.no_align_trim:
