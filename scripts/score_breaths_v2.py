@@ -8,6 +8,7 @@ fabric-like breath at the [breathing] tag (11-09). Per clip:
   clap      v8.6 probabilities for breathing, moaning, whispering, fabric rustling, microphone touching, ...
   slope_db  loudness of the last third minus the first third: an inhale swells, an exhale (a sigh) dies away
   low_frac  share of the energy under 1 kHz: a throaty or voiced breath sits low, plain air sits high
+  tone_db   a steady narrow peak over the noise: a whistle
 CPU only (the clips are short and few).
 
   python score_breaths_v2.py --pools D:/t2a/t2av2/breaths_raw/soundkitten D:/t2a/t2av2/breaths_raw/Qarnivore
@@ -34,8 +35,17 @@ def envelope(y: np.ndarray, sr: int) -> dict:
     db = 10 * np.log10((y[: n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
     k = max(1, n // 3)
     spec = np.abs(np.fft.rfft(y * np.hanning(len(y)))) ** 2; fq = np.fft.rfftfreq(len(y), 1 / sr)
-    return {"slope_db": round(float(db[-k:].mean() - db[:k].mean()), 1),
-            "low_frac": round(float(spec[(fq >= 80) & (fq < 1000)].sum() / spec[fq >= 80].sum()), 3)}
+    out = {"slope_db": round(float(db[-k:].mean() - db[:k].mean()), 1),
+           "low_frac": round(float(spec[(fq >= 80) & (fq < 1000)].sum() / spec[fq >= 80].sum()), 3)}
+    # tone_db: how far the strongest 1-10 kHz bin stands over the median, in the louder half of the frames. Plain air
+    # is 20-31 dB; a 0.88 s soundkitten inhale at 39 dB (a steady 3.3 kHz peak) was heard as a whistle (11-09)
+    n_, h_ = 1024, 256
+    if len(y) > n_ + h_:
+        F = np.abs(np.fft.rfft(np.stack([y[i:i + n_] * np.hanning(n_) for i in range(0, len(y) - n_, h_)]), axis=1)) ** 2
+        b = (np.fft.rfftfreq(n_, 1 / sr) >= 1000) & (np.fft.rfftfreq(n_, 1 / sr) <= 10000); F = F[:, b]
+        e = F.sum(1); F = F[e >= np.percentile(e, 50)]
+        out["tone_db"] = round(float(np.median(10 * np.log10(F.max(1) / (np.median(F, 1) + 1e-20) + 1e-12))), 1)
+    return out
 
 
 def main() -> int:

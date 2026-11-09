@@ -4,9 +4,10 @@ of generate_t2a_v1.py --cue-breaths. The breaths find_breaths_v2.py takes betwee
 catch-breaths; stretched to a slow breath they turned into quick gasps (Alosh, 11-09), and the noise stretch has
 its limits. A breath the creator demonstrates is slow by nature.
 
-Each --gap names a pause after a cue: creator@repo:recording@start@seconds. In it, stretches 6+ dB over the floor,
-holes up to 0.15 s bridged, at least 0.6 s long, are breaths: the first an inhale, a second one an exhale (people
-breathe in on the cue and out after it). Scored like score_breaths_v2.py (CLAP v8.6, slope_db, low_frac) and
+Each --gap names a pause after a cue: pool@repo:recording@start@seconds[@out]. In it, stretches 6+ dB over the
+floor, holes up to 0.15 s bridged, at least 0.6 s long, are breaths: the first an inhale, a second one an exhale
+(people breathe in on the cue and out after it); after an "out" cue ("Breathe out.", "And exhale.") the first is the
+exhale. The pool may be another creator's folder name, e.g. "women" for stand-in breaths from several. Scored like score_breaths_v2.py (CLAP v8.6, slope_db, low_frac) and
 written as <out>/<creator>/{inhale,exhale}_cNN.wav with <out>/<creator>/breaths.json. Uncleaned, 24 kHz. CPU only.
 
   python find_cued_breaths_v2.py --out D:/t2a/t2av2/breaths_cued --gap soundkitten@aoxo/t2a-mommy:soundkitten/x.m4a@42.7@4.0
@@ -44,7 +45,7 @@ def events(y: np.ndarray, sr: int) -> list[tuple[float, float]]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--gap", nargs="+", required=True, help="creator@repo:recording@start@seconds (a pause after a breathing cue)")
+    ap.add_argument("--gap", nargs="+", required=True, help="pool@repo:recording@start@seconds[@out] (a pause after a breathing cue)")
     ap.add_argument("--ckpt", type=Path, default=Path("D:/t2a/clap_v86/best"))
     a = ap.parse_args()
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
@@ -68,7 +69,8 @@ def main() -> int:
 
     screen = FinalScreen(); rows: dict = {}; audio: dict = {}
     for g in a.gap:
-        who, rest = g.split("@", 1); repo, rest = rest.split(":", 1); rec, t0, dur = rest.rsplit("@", 2); t0, dur = float(t0), float(dur)
+        who, rest = g.split("@", 1); repo, rest = rest.split(":", 1); parts = rest.split("@")
+        rec, t0, dur = parts[0], float(parts[1]), float(parts[2]); kinds = ("exhale", "inhale") if parts[3:] == ["out"] else ("inhale", "exhale")
         if not screen(rec, ""): log(f"{rec}: blocked, skipped"); continue
         if rec not in audio:
             p = hf_hub_download(repo, rec, repo_type="dataset", local_dir=str(a.out / "dl"))
@@ -78,7 +80,7 @@ def main() -> int:
         log(f"{who} {rec[-28:]} @{t0}+{dur}s: {len(ev)} breath(s) {[(round(s, 2), round(e - s, 2)) for s, e in ev]}")
         rs = rows.setdefault(who, [])
         for k, (s, e) in enumerate(ev[:2]):
-            kind = "inhale" if k == 0 else "exhale"
+            kind = kinds[k]
             clip = y[int(max(0.0, s - 0.05) * SR24): int(min(dur, e + 0.1) * SR24)]
             n = sum(r["kind"] == kind for r in rs)
             r = {"kind": kind, "rec": rec, "start": round(t0 + s, 2), "dur": round(len(clip) / SR24, 2), "cued": True,
@@ -86,7 +88,7 @@ def main() -> int:
             (a.out / who).mkdir(parents=True, exist_ok=True); sf.write(a.out / who / r["file"], clip, SR24); rs.append(r)
             c = r["clap"]
             log(f"  {r['file']} {r['dur']}s slope {r['slope_db']:+.1f} low {r['low_frac']:.2f} | breath {c.get('breathing', 0):.2f} moan {c.get('moaning', 0):.2f} "
-                f"speech {c.get('normal speech', 0):.2f} whisp {c.get('whispering', 0):.2f} oral {c.get('oral sounds', 0):.2f} mic {c.get('microphone touching', 0):.2f} fabric {c.get('fabric rustling', 0):.2f}")
+                f"tone {r['tone_db']:.0f}dB speech {c.get('normal speech', 0):.2f} whisp {c.get('whispering', 0):.2f} oral {c.get('oral sounds', 0):.2f} mic {c.get('microphone touching', 0):.2f} fabric {c.get('fabric rustling', 0):.2f}")
     for who, rs in rows.items(): (a.out / who / "breaths.json").write_text(json.dumps(rs, indent=1))
     log("CUED_DONE")
     return 0

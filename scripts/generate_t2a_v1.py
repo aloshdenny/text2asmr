@@ -321,6 +321,7 @@ def plain_breath(r: dict, cued: bool = False) -> bool:
     A slow breath for the slots after a cue (find_cued_breaths_v2.py, or a longer find_breaths_v2.py harvest) must not
     be speech; only its inhales keep the 1 kHz rule (a slow mouth exhale sits lower)."""
     c = r["clap"]; g = lambda k: c.get(k, 0.0)
+    if r.get("tone_db", 0.0) > 35.0: return False           # a steady narrow peak: heard as a whistle (11-09)
     if cued:
         ok = (g("breathing") >= 0.9 and g("moaning") <= 0.05 and g("oral sounds") <= 0.05 and g("whispering") <= 0.1
               and g("normal speech") <= 0.1 and g("microphone touching") <= 0.05 and g("fabric rustling") <= 0.05)
@@ -709,6 +710,8 @@ def main() -> int:
     ap.add_argument("--pause-scale", type=float, default=1.0, help="with --phrases, scale the pauses between phrases (breathing holds stay)")
     ap.add_argument("--breath-s", type=float, default=1.2, help="draw inhales out to this long, exhales 1.4x that (0 = natural length)")
     ap.add_argument("--cue-breaths", default="", help="find_cued_breaths_v2.py folder: slow breaths for the slots after a breathing cue")
+    ap.add_argument("--cue-max-stretch", type=float, default=1.6, help="draw a --cue-breaths clip out at most this much (1.25 keeps it a breath to CLAP)")
+    ap.add_argument("--cue-fade", choices=["slow", "short"], default="slow", help="fades on a --cue-breaths clip: slow swell/fade, or 80/250 ms edges")
     ap.add_argument("--cue-breath-s", type=float, default=0.0, help="after a breathing cue (\"Breathe in slowly.\"), draw the inhale out to this long, the exhale 1.4x (0 = as --breath-s)")
     ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
     ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
@@ -879,10 +882,12 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
                 # --cue-breath-s with a slow swell and fade. Never past 1.6x: CLAP stops hearing a breath beyond
                 # that (brushing / scratching), and a 3-4x stretch of a catch-breath still read as a quick gasp
                 tgt = (a.cue_breath_s if cued and a.cue_breath_s else a.breath_s) * (1.0 if kind == "inhale" else 1.4)
-                if cued and cue_pool[kind]:
+                if cued and cue_pool[kind]:         # a real slow breath: CLAP keeps it a breath up to ~1.25x, short fades
                     clip = cue_pool[kind][0]; cue_pool[kind] = cue_pool[kind][1:] + cue_pool[kind][:1]
-                else: clip = breaths[kind][n_breath[kind] % len(breaths[kind])]
-                gap = breath_gap(clip, sr, gap, peak, tgt, slow=cued, end_pad=0.3 if cut_s else None)   # tag: breathe, then speak
+                    gap = breath_gap(clip, sr, gap, peak, tgt, min_factor=1 / a.cue_max_stretch, slow=a.cue_fade == "slow")
+                else:
+                    clip = breaths[kind][n_breath[kind] % len(breaths[kind])]
+                    gap = breath_gap(clip, sr, gap, peak, tgt, slow=cued, end_pad=0.3 if cut_s else None)   # tag: breathe, then speak
                 n_breath[kind] += 1
             out = xfade(xfade(out, gap, sr, ms=60), wav, sr, ms=60)
     if not a.no_align_trim:
