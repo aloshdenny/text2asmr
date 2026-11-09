@@ -303,18 +303,31 @@ def load_breaths(folder: str) -> dict:
     out: dict = {"inhale": [], "exhale": []}
     if not f.exists(): log(f"no breaths in {folder}"); return out
     for r in sorted(json.loads(f.read_text()), key=lambda r: -r["dur"]):
-        if r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45:
+        if r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15:
             out[r["kind"]].append(sf.read(Path(folder) / r["file"], dtype="float32")[0])
     log(f"breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales")
     return out
 
 
+def air_stretch(y: np.ndarray, sr: int, factor: float) -> np.ndarray:
+    """Slow a breath by `factor` (< 1) with its loudness and colour kept and its phases drawn afresh: breath is noise,
+    so nothing audible is lost, where a voice time-stretch (atempo) turned it robotic and metallic."""
+    import librosa
+    S = np.abs(librosa.stft(y, n_fft=1024, hop_length=256))
+    t = np.linspace(0, S.shape[1] - 1, max(2, int(round(S.shape[1] / factor))))
+    i0 = np.floor(t).astype(int); i1 = np.minimum(i0 + 1, S.shape[1] - 1); w = t - i0
+    M = S[:, i0] * (1 - w) + S[:, i1] * w
+    X = M * np.exp(2j * np.pi * np.random.default_rng(len(y)).random(M.shape))
+    return librosa.istft(X, hop_length=256, n_fft=1024, length=int(len(y) / factor)).astype(np.float32)
+
+
 def breath_gap(clip: np.ndarray, sr: int, room: np.ndarray, voice_peak_db: float, target_s: float, lead_s: float = 0.35) -> np.ndarray:
-    """Room tone with a breath mixed in, `lead_s` after the words: stretched towards `target_s` (air stretches far
-    better than voice, at most 2x), 12 dB under the voice, faded so it starts and ends inside the room."""
-    y = tempo(clip, sr, max(0.5, len(clip) / sr / target_s))
+    """Room tone with a breath mixed in, `lead_s` after the words: drawn out towards `target_s` (0 = its natural
+    length; at most 1.6x), 14 dB under the voice, faded so it starts and ends inside the room."""
+    y = clip.copy()
+    if target_s and len(y) / sr < target_s: y = air_stretch(y, sr, max(0.625, len(y) / sr / target_s))
     h = int(0.02 * sr); db = 10 * np.log10((y[: len(y) // h * h].reshape(-1, h).astype(np.float64) ** 2).mean(1) + 1e-12)
-    y = y * 10 ** ((voice_peak_db - 12.0 - db.max()) / 20)
+    y = y * 10 ** ((voice_peak_db - 14.0 - db.max()) / 20)
     n_in, n_out = int(0.08 * sr), int(0.25 * sr)
     y[:n_in] *= np.linspace(0, 1, n_in); y[-n_out:] *= np.linspace(1, 0, n_out)
     a0 = int(lead_s * sr)
@@ -652,6 +665,8 @@ def main() -> int:
     ap.add_argument("--ellipsis-pause", type=float, default=1.4, help="minimum quiet after '...' (s)")
     ap.add_argument("--ellipsis-tag", type=float, default=0.0,
                     help="pause tag (s) written after each '...' in the model's text, so it leaves a gap there (0 = off)")
+    ap.add_argument("--pause-scale", type=float, default=1.0, help="with --phrases, scale the pauses between phrases (breathing holds stay)")
+    ap.add_argument("--breath-s", type=float, default=1.2, help="draw inhales out to this long, exhales 1.4x that (0 = natural length)")
     ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
     ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
     ap.add_argument("--phrases", action="store_true",
@@ -799,13 +814,15 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
         if out is None: out = wav
         else:
             ptrail = pieces[i - 1][2]
-            want = wants[i - 1] if wants else 0.0 if re.match(r"\s*\[pause", chunks[i]) else end_pause(chunks[i - 1], **pauses)
+            # the long breathing holds are timed by the script and stay; the pauses between phrases scale
+            if wants: want = wants[i - 1] * (a.pause_scale if wants[i - 1] < 3.0 else 1.0)
+            else: want = 0.0 if re.match(r"\s*\[pause", chunks[i]) else end_pause(chunks[i - 1], **pauses)
             gap_s = max(0.15, want - ptrail - lead) if want else a.gap_s
             gap = room_noise(out, sr, gap_s, tone_level(out, sr, len(out) / sr - 0.06))
             kind = breath_kind(chunks[i - 1], chunks[i]) if breaths else None
             if kind and breaths[kind]:
                 h_ = int(0.02 * sr); db_ = 10 * np.log10((out[: len(out) // h_ * h_].reshape(-1, h_).astype(np.float64) ** 2).mean(1) + 1e-12)
-                gap = breath_gap(breaths[kind][n_breath[kind] % len(breaths[kind])], sr, gap, float(np.percentile(db_, 95)), 1.6 if kind == "inhale" else 2.2)
+                gap = breath_gap(breaths[kind][n_breath[kind] % len(breaths[kind])], sr, gap, float(np.percentile(db_, 95)), a.breath_s * (1.0 if kind == "inhale" else 1.4))
                 n_breath[kind] += 1
             out = xfade(xfade(out, gap, sr, ms=60), wav, sr, ms=60)
     if not a.no_align_trim:

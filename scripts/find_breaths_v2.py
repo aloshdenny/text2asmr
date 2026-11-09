@@ -3,9 +3,9 @@
 
 Per creator: recordings not blocked -> the silences the alignment marks between words -> stretches 8+ dB over the
 local floor, 8+ dB under the voice, 0.35-2.5 s long, unvoiced, noisy (no clicks or lip smacks). One that ends just
-before the next word is an inhale; one that starts just after the last word is an exhale. Cleaned lightly (DeepFilterNet
-treats breath as noise: 12 dB at most) and written as <out>/<creator>/{inhale,exhale}_NN.wav at 24 kHz, loudest and
-longest first, with <out>/<creator>/breaths.json.
+before the next word is an inhale; one that starts just after the last word is an exhale. Written as
+<out>/<creator>/{inhale,exhale}_NN.wav at 24 kHz, loudest and longest first, with <out>/<creator>/breaths.json.
+Not cleaned by default: DeepFilterNet treats breath as noise and even at 12 dB left it metallic ("metal scraping").
 
   python find_breaths_v2.py --out D:/t2a/t2av2/breaths --roles DeclanChance@aoxo/t2a-daddy,soundkitten@aoxo/t2a-mommy
 """
@@ -65,12 +65,13 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--roles", required=True, help="creator@repo,...")
     ap.add_argument("--max-recs", type=int, default=12)
-    ap.add_argument("--keep", type=int, default=12, help="clips of each kind per creator")
+    ap.add_argument("--keep", type=int, default=30, help="clips of each kind per creator")
+    ap.add_argument("--atten-lim", type=float, default=0.0, help="DeepFilterNet limit in dB (0 = leave the breath uncleaned)")
     a = ap.parse_args()
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     from huggingface_hub import HfApi, hf_hub_download
     import torchaudio.functional as AF
-    screen = FinalScreen(); dfm, dfs, enhance = init_deepfilter()
+    screen = FinalScreen(); dfm, dfs, enhance = init_deepfilter() if a.atten_lim else (None, None, None)
     for spec in a.roles.split(","):
         cr, repo = spec.split("@"); cands = []
         files = [f.path for f in HfApi().list_repo_tree(repo, path_in_repo=cr, repo_type="dataset") if f.path.endswith(".m4a")]
@@ -87,7 +88,7 @@ def main() -> int:
             found = breaths_in(x16, entries)
             for c in found:
                 seg = x48[int(max(0, c["start"] - 1.0) * SR48): int((c["end"] + 1.0) * SR48)]
-                y = enhance(dfm, dfs, torch.from_numpy(seg)[None], atten_lim_db=12).squeeze(0).float()
+                y = enhance(dfm, dfs, torch.from_numpy(seg)[None], atten_lim_db=a.atten_lim).squeeze(0).float() if a.atten_lim else torch.from_numpy(seg)
                 off = min(1.0, c["start"]); y24 = AF.resample(y, SR48, SR24).numpy()
                 clip = y24[int(off * SR24): int((off + c["dur"]) * SR24)]
                 if measure(clip, SR24)["voiced_frac"] > 0.15: continue
@@ -96,7 +97,7 @@ def main() -> int:
             if min(sum(c["kind"] == k for c in cands) for k in ("inhale", "exhale")) >= 3 * a.keep: break
         report = []
         for kind in ("inhale", "exhale"):
-            pool = sorted((c for c in cands if c["kind"] == kind), key=lambda c: -(c["over_floor_db"] + 10 * min(c["dur"], 1.5)))[: a.keep]
+            pool = sorted((c for c in cands if c["kind"] == kind), key=lambda c: -c["dur"])[: a.keep]
             for i, c in enumerate(pool):
                 sf.write(dst / f"{kind}_{i:02d}.wav", c["_clip"], SR24); report.append({k: v for k, v in c.items() if k != "_clip"} | {"file": f"{kind}_{i:02d}.wav"})
             log(f"  {cr} {kind}: {len(pool)} kept; " + ", ".join(f"{c['dur']}s/{c['level_db']}dB/{c['centroid']}Hz" for c in pool[:5]))
