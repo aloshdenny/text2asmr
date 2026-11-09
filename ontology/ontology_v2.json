@@ -1,0 +1,1076 @@
+{
+ "version": "2.1",
+ "created": "2026-11-01",
+ "notes": "Superset of ASMR Board LABELS_V1 (+spraying). Every leaf maps to exactly one legacy label, so v8 labels, the site and downstream models stay compatible: a leaf rolls up to its legacy label. audioset = AudioSet display names to resolve to MIDs from ontology.json (unverified names are dropped, not guessed). nsfw_hint marks classes that lean sexual; it is a hint, not a content filter. Resolution (v2.1): names resolved exactly against AudioSet's ontology.json; unresolved names kept in audioset_unresolved and unused. AudioSet 'Clicking' is 'a gentle impact between small hard objects', not a tongue click: it is mapped to clicking (buttons, pens, latches), whose own 'Click' does not resolve. Rolling it up to oral sounds would have taught the oral label mechanical clicks.",
+ "nodes": [
+  {
+   "id": "vocal",
+   "name": "Vocal sounds",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "whispering",
+   "name": "Whispering",
+   "parent": "vocal",
+   "legacy_label": "whispering",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Whispering",
+     "mid": "/m/02rtxlg",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Whispering"
+   ]
+  },
+  {
+   "id": "soft_speech",
+   "name": "Soft-spoken speech",
+   "parent": "vocal",
+   "legacy_label": "normal speech",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "normal_speech",
+   "name": "Normal speech",
+   "parent": "vocal",
+   "legacy_label": "normal speech",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Speech",
+     "mid": "/m/09x0r",
+     "labelled": true
+    },
+    {
+     "name": "Conversation",
+     "mid": "/m/01h8n0",
+     "labelled": true
+    },
+    {
+     "name": "Narration, monologue",
+     "mid": "/m/02qldy",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Speech",
+    "Conversation"
+   ]
+  },
+  {
+   "id": "humming",
+   "name": "Humming",
+   "parent": "vocal",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Humming",
+     "mid": "/m/02fxyj",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "singing_soft",
+   "name": "Soft singing / lullaby",
+   "parent": "vocal",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Singing",
+     "mid": "/m/015lz1",
+     "labelled": true
+    },
+    {
+     "name": "Lullaby",
+     "mid": "/m/07pkxdp",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Singing"
+   ]
+  },
+  {
+   "id": "laughing",
+   "name": "Laughing / giggling",
+   "parent": "vocal",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Laughter",
+     "mid": "/m/01j3sz",
+     "labelled": true
+    },
+    {
+     "name": "Giggle",
+     "mid": "/m/07r660_",
+     "labelled": true
+    },
+    {
+     "name": "Chuckle, chortle",
+     "mid": "/m/07rgt08",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Laughter",
+    "Giggle",
+    "Chuckle_and_chortle"
+   ]
+  },
+  {
+   "id": "breathing",
+   "name": "Breathing",
+   "parent": "vocal",
+   "legacy_label": "breathing",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Breathing",
+     "mid": "/m/0lyf6",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Breathing"
+   ]
+  },
+  {
+   "id": "sighing",
+   "name": "Sighing",
+   "parent": "vocal",
+   "legacy_label": "breathing",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Sigh",
+     "mid": "/m/07plz5l",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Sigh"
+   ]
+  },
+  {
+   "id": "heavy_breathing",
+   "name": "Heavy / panting breathing",
+   "parent": "vocal",
+   "legacy_label": "breathing",
+   "nsfw_hint": true,
+   "audioset": [
+    {
+     "name": "Pant",
+     "mid": "/m/07pyy8b",
+     "labelled": true
+    },
+    {
+     "name": "Gasp",
+     "mid": "/m/07s0dtb",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Gasp"
+   ]
+  },
+  {
+   "id": "moaning",
+   "name": "Moaning",
+   "parent": "vocal",
+   "legacy_label": "moaning",
+   "nsfw_hint": true,
+   "audioset": [
+    {
+     "name": "Groan",
+     "mid": "/m/07s2xch",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "mouth",
+   "name": "Mouth sounds",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "kissing",
+   "name": "Kissing",
+   "parent": "mouth",
+   "legacy_label": "kissing",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "lip_smacking",
+   "name": "Lip smacking",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "tongue_clicking",
+   "name": "Tongue clicking",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "wet_mouth",
+   "name": "Wet mouth sounds",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "licking_sucking",
+   "name": "Licking / sucking",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": true,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "chewing",
+   "name": "Chewing / eating",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Chewing, mastication",
+     "mid": "/m/03cczk",
+     "labelled": true
+    },
+    {
+     "name": "Biting",
+     "mid": "/m/07pdhp0",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Chewing_and_mastication"
+   ]
+  },
+  {
+   "id": "drinking",
+   "name": "Drinking / swallowing / slurping",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Gargling",
+     "mid": "/m/0939n_",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "crunching_food",
+   "name": "Crunching food",
+   "parent": "mouth",
+   "legacy_label": "oral sounds",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Crunch",
+     "mid": "/m/07s12q4",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "touch",
+   "name": "Tapping and touching",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "tapping",
+   "name": "Tapping",
+   "parent": "touch",
+   "legacy_label": "tapping",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Tap",
+     "mid": "/m/07qcpgn",
+     "labelled": true
+    },
+    {
+     "name": "Knock",
+     "mid": "/m/07r4wb8",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Tap",
+    "Knock"
+   ]
+  },
+  {
+   "id": "nail_tapping",
+   "name": "Nail tapping",
+   "parent": "touch",
+   "legacy_label": "tapping",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "scratching",
+   "name": "Scratching",
+   "parent": "touch",
+   "legacy_label": "scratching",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Scratch",
+     "mid": "/m/07qb_dv",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "rubbing",
+   "name": "Hand rubbing / skin sounds",
+   "parent": "touch",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Rub",
+     "mid": "/m/07pdjhy",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "clicking",
+   "name": "Clicking (buttons, pens, latches)",
+   "parent": "touch",
+   "legacy_label": "tapping",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Mechanisms",
+     "mid": "/t/dd00077",
+     "labelled": true
+    },
+    {
+     "name": "Clicking",
+     "mid": "/m/07qc9xj",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [
+    "Click"
+   ],
+   "fsd50k": [
+    "Mechanisms"
+   ]
+  },
+  {
+   "id": "typing",
+   "name": "Typing / keyboard",
+   "parent": "touch",
+   "legacy_label": "tapping",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Typing",
+     "mid": "/m/0316dw",
+     "labelled": true
+    },
+    {
+     "name": "Computer keyboard",
+     "mid": "/m/01m2v",
+     "labelled": true
+    },
+    {
+     "name": "Typewriter",
+     "mid": "/m/0c2wf",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Typing",
+    "Computer_keyboard",
+    "Typewriter"
+   ]
+  },
+  {
+   "id": "writing",
+   "name": "Writing (pen, pencil, chalk)",
+   "parent": "touch",
+   "legacy_label": "scratching",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Writing",
+     "mid": "/m/081rb",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Writing"
+   ]
+  },
+  {
+   "id": "materials",
+   "name": "Materials",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "crinkling",
+   "name": "Crinkling (plastic, foil, wrappers)",
+   "parent": "materials",
+   "legacy_label": "crinkling",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Crumpling, crinkling",
+     "mid": "/t/dd00112",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Crumpling_and_crinkling"
+   ]
+  },
+  {
+   "id": "paper",
+   "name": "Paper rustling / page turning",
+   "parent": "materials",
+   "legacy_label": "paper rustling",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Rustle",
+     "mid": "/m/07qwyj0",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "fabric",
+   "name": "Fabric rustling",
+   "parent": "materials",
+   "legacy_label": "fabric rustling",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [
+    "Clothing"
+   ],
+   "fsd50k": []
+  },
+  {
+   "id": "sticky",
+   "name": "Sticky / tape peeling",
+   "parent": "materials",
+   "legacy_label": "sticky",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Tearing",
+     "mid": "/m/07qcx4z",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Tearing"
+   ]
+  },
+  {
+   "id": "squishing",
+   "name": "Squishing (slime, foam, sponge)",
+   "parent": "materials",
+   "legacy_label": "sticky",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Squish",
+     "mid": "/m/07qlwh6",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "popping",
+   "name": "Popping (bubble wrap, bubbles)",
+   "parent": "materials",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [
+    "Pop"
+   ],
+   "fsd50k": []
+  },
+  {
+   "id": "crackling",
+   "name": "Crackling / snapping",
+   "parent": "materials",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Crackle",
+     "mid": "/m/07pzfmf",
+     "labelled": true
+    },
+    {
+     "name": "Snap",
+     "mid": "/m/07pc8l3",
+     "labelled": false
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Crackle"
+   ]
+  },
+  {
+   "id": "zipper",
+   "name": "Zipper",
+   "parent": "materials",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Zipper (clothing)",
+     "mid": "/m/01s0vc",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Zipper_(clothing)"
+   ]
+  },
+  {
+   "id": "velcro",
+   "name": "Velcro",
+   "parent": "materials",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Velcro, hook and loop fastener",
+     "mid": "/m/0zmy2j9",
+     "labelled": false
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "grooming",
+   "name": "Grooming and tools",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "brushing",
+   "name": "Brushing (mic, hair, makeup brush)",
+   "parent": "grooming",
+   "legacy_label": "brushing",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [
+    "Brushing teeth"
+   ],
+   "fsd50k": []
+  },
+  {
+   "id": "combing",
+   "name": "Combing hair",
+   "parent": "grooming",
+   "legacy_label": "brushing",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "cutting",
+   "name": "Cutting / scissors / haircut",
+   "parent": "grooming",
+   "legacy_label": "cutting",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Scissors",
+     "mid": "/m/01lsmm",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Scissors"
+   ]
+  },
+  {
+   "id": "spraying",
+   "name": "Spraying",
+   "parent": "grooming",
+   "legacy_label": "spraying",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Spray",
+     "mid": "/m/07qlf79",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [
+    "Aerosol"
+   ],
+   "fsd50k": []
+  },
+  {
+   "id": "liquid",
+   "name": "Liquid",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "pouring",
+   "name": "Pouring",
+   "parent": "liquid",
+   "legacy_label": "liquid",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Pour",
+     "mid": "/m/07prgkl",
+     "labelled": true
+    },
+    {
+     "name": "Trickle, dribble",
+     "mid": "/m/07pqc89",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Pour",
+    "Trickle_and_dribble"
+   ]
+  },
+  {
+   "id": "water",
+   "name": "Water / splashing / dripping",
+   "parent": "liquid",
+   "legacy_label": "liquid",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Water",
+     "mid": "/m/0838f",
+     "labelled": true
+    },
+    {
+     "name": "Splash, splatter",
+     "mid": "/m/07rrlb6",
+     "labelled": true
+    },
+    {
+     "name": "Drip",
+     "mid": "/m/07r5v4s",
+     "labelled": true
+    },
+    {
+     "name": "Liquid",
+     "mid": "/m/04k94",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Water",
+    "Splash_and_splatter",
+    "Drip",
+    "Liquid"
+   ]
+  },
+  {
+   "id": "bubbling",
+   "name": "Bubbling / fizzing",
+   "parent": "liquid",
+   "legacy_label": "liquid",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Boiling",
+     "mid": "/m/0dv3j",
+     "labelled": true
+    },
+    {
+     "name": "Fizz",
+     "mid": "/t/dd00118",
+     "labelled": false
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Boiling"
+   ]
+  },
+  {
+   "id": "lotion",
+   "name": "Lotion / oil / wet hands",
+   "parent": "liquid",
+   "legacy_label": "liquid",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Squish",
+     "mid": "/m/07qlwh6",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "mic",
+   "name": "Microphone handling",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "mic_touching",
+   "name": "Microphone touching",
+   "parent": "mic",
+   "legacy_label": "microphone touching",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "mic_brushing",
+   "name": "Microphone brushing",
+   "parent": "mic",
+   "legacy_label": "microphone touching",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "mic_scratching",
+   "name": "Microphone scratching",
+   "parent": "mic",
+   "legacy_label": "microphone touching",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "mic_cover",
+   "name": "Mic cover / foam / ear cover sounds",
+   "parent": "mic",
+   "legacy_label": "microphone touching",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "ambient",
+   "name": "Ambient and background",
+   "parent": null,
+   "group": true
+  },
+  {
+   "id": "rain",
+   "name": "Rain",
+   "parent": "ambient",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Rain",
+     "mid": "/m/06mb1",
+     "labelled": true
+    },
+    {
+     "name": "Raindrop",
+     "mid": "/m/07r10fb",
+     "labelled": true
+    },
+    {
+     "name": "Rain on surface",
+     "mid": "/t/dd00038",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Rain",
+    "Raindrop"
+   ]
+  },
+  {
+   "id": "fire",
+   "name": "Fire crackling",
+   "parent": "ambient",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Fire",
+     "mid": "/m/02_41",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Fire"
+   ]
+  },
+  {
+   "id": "white_noise",
+   "name": "White noise / fan / hum",
+   "parent": "ambient",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "White noise",
+     "mid": "/m/0chx_",
+     "labelled": true
+    },
+    {
+     "name": "Mechanical fan",
+     "mid": "/m/02x984l",
+     "labelled": true
+    },
+    {
+     "name": "Hum",
+     "mid": "/m/07rcgpl",
+     "labelled": true
+    },
+    {
+     "name": "Hair dryer",
+     "mid": "/m/03wvsk",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Mechanical_fan"
+   ]
+  },
+  {
+   "id": "nature",
+   "name": "Nature (wind, birds, waves)",
+   "parent": "ambient",
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Wind",
+     "mid": "/m/03m9d0z",
+     "labelled": true
+    },
+    {
+     "name": "Bird",
+     "mid": "/m/015p6",
+     "labelled": true
+    },
+    {
+     "name": "Ocean",
+     "mid": "/m/05kq4",
+     "labelled": true
+    },
+    {
+     "name": "Waves, surf",
+     "mid": "/m/034srq",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Wind",
+    "Bird",
+    "Ocean",
+    "Waves_and_surf"
+   ]
+  },
+  {
+   "id": "background_music",
+   "name": "Background music",
+   "parent": "ambient",
+   "legacy_label": "background music",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Music",
+     "mid": "/m/04rlf",
+     "labelled": true
+    },
+    {
+     "name": "Ambient music",
+     "mid": "/m/0fd3y",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": [
+    "Music"
+   ]
+  },
+  {
+   "id": "silence",
+   "name": "Silence / room tone",
+   "parent": "ambient",
+   "legacy_label": "silence / room tone",
+   "nsfw_hint": false,
+   "audioset": [
+    {
+     "name": "Silence",
+     "mid": "/m/028v0c",
+     "labelled": true
+    }
+   ],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  },
+  {
+   "id": "other",
+   "name": "Something else",
+   "parent": null,
+   "legacy_label": "something else",
+   "nsfw_hint": false,
+   "audioset": [],
+   "audioset_unresolved": [],
+   "fsd50k": []
+  }
+ ],
+ "resolved": {
+  "audioset_ontology": "github.com/audioset/ontology ontology.json (632 classes)",
+  "audioset_labels": "class_labels_indices.csv (527 labelled classes)",
+  "fsd50k": "FSD50K vocabulary.csv (200 classes, AudioSet MIDs)"
+ },
+ "exclude_audioset": [
+  {
+   "name": "Child speech, kid speaking",
+   "mid": "/m/0ytgt"
+  },
+  {
+   "name": "Babbling",
+   "mid": "/m/0261r1"
+  },
+  {
+   "name": "Children shouting",
+   "mid": "/t/dd00135"
+  },
+  {
+   "name": "Baby laughter",
+   "mid": "/t/dd00001"
+  },
+  {
+   "name": "Baby cry, infant cry",
+   "mid": "/t/dd00002"
+  },
+  {
+   "name": "Child singing",
+   "mid": "/t/dd00005"
+  },
+  {
+   "name": "Children playing",
+   "mid": "/t/dd00013"
+  },
+  {
+   "name": "Music for children",
+   "mid": "/m/05fw6t"
+  },
+  {
+   "name": "Lullaby",
+   "mid": "/m/07pkxdp"
+  }
+ ],
+ "legacy_labels": [
+  "background music",
+  "breathing",
+  "brushing",
+  "crinkling",
+  "cutting",
+  "fabric rustling",
+  "kissing",
+  "liquid",
+  "microphone touching",
+  "moaning",
+  "normal speech",
+  "oral sounds",
+  "paper rustling",
+  "scratching",
+  "silence / room tone",
+  "something else",
+  "spraying",
+  "sticky",
+  "tapping",
+  "whispering"
+ ]
+}

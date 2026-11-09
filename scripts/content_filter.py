@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Recordings whose titles put minors, school / teen settings, age play or incest in a sexual scene. Nothing from them is
+"""Recordings whose titles put minors, school / teen settings or age play in a sexual scene. Nothing from them is
 served to labellers or trained on: the fusion (merge_votes.py --exclude), CLAP training (train_clap_v8.py --exclude),
 the crowd queue (sync/push_clips.py --exclude; sync clips already queued are blocked with admin_block_clips) all
 read the uid list this writes.
 
 Titles are the only screen here: ~49k recordings have hash file names and need their metadata screened separately.
-Broad words that are usually innocent in these titles ("brother" on its own, "bro", "family", "student", "young", "son")
-are not on the list; "big / little brother" and the sibling and extended-family words are.
+Broad words that are usually innocent in these titles ("student", "young", "son") are not on the list, and neither is
+adult family roleplay (siblings, cousins, step-family): only minor-coded terms are, parent-child incest among them.
 
   python content_filter.py --corpora aoxo/t2a-mommy aoxo/t2a-daddy --pools D:/t2a/pool* --out D:/t2a/fused/blocked \\
       --transcripts D:/t2a/fused/transcript_screen.jsonl --yt-candidates D:/t2a/yt_dense/yt_candidates.jsonl \\
