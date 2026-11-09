@@ -717,6 +717,7 @@ def main() -> int:
     ap.add_argument("--cue-max-stretch", type=float, default=1.6, help="draw a --cue-breaths clip out at most this much (1.25 keeps it a breath to CLAP)")
     ap.add_argument("--cue-fade", choices=["slow", "short"], default="slow", help="fades on a --cue-breaths clip: slow swell/fade, or 80/250 ms edges")
     ap.add_argument("--cue-inhale-under-db", type=float, default=14.0, help="a --cue-breaths inhale's loudest 20 ms this far under the voice peak (a 2-6 kHz hiss reads louder than it measures)")
+    ap.add_argument("--tag-breath", choices=["raw", "cue"], default="raw", help="breath for a [breathing] tag: one from --breaths, or the first --cue-breaths clip (soundkitten's own inhale_02 has a 1.6 kHz resonance, heard as a moan, 11-10)")
     ap.add_argument("--cue-breath-s", type=float, default=0.0, help="after a breathing cue (\"Breathe in slowly.\"), draw the inhale out to this long, the exhale 1.4x (0 = as --breath-s)")
     ap.add_argument("--breaths", default="", help="find_breaths_v2.py folder: real breaths after breathing cues (with --phrases)")
     ap.add_argument("--moan-min-s", type=float, default=1.4, help="with --phrases, draw a filler-only phrase (\"Mmm.\") out to this long (0 = off)")
@@ -876,7 +877,8 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
                 # real breath stands in for it, so the phrase starts at its words
                 cut = after_event(wav, sr); cut_s = 0.0
                 if cut: wav = wav[cut:]; lead = 0.1; cut_s = cut / sr      # the pause keeps its length
-            else: cut_s = 0.0
+                tagged = True
+            else: cut_s = 0.0; tagged = False
             gap_s = max(0.15, want - ptrail - lead + cut_s) if want else a.gap_s
             gap = room_noise(out, sr, gap_s, tone_level(out, sr, len(out) / sr - 0.06))
             if kind and breaths[kind]:
@@ -890,6 +892,9 @@ def assemble(pieces: list, chunks: list[str], sr: int, a, pauses: dict, wants: l
                 if cued and cue_pool[kind]:         # a real slow breath: CLAP keeps it a breath up to ~1.25x, short fades
                     clip = cue_pool[kind][0]; cue_pool[kind] = cue_pool[kind][1:] + cue_pool[kind][:1]
                     gap = breath_gap(clip, sr, gap, peak, tgt, min_factor=1 / a.cue_max_stretch, slow=a.cue_fade == "slow", under_db=a.cue_inhale_under_db if kind == "inhale" else 14.0)
+                elif tagged and a.tag_breath == "cue" and cue_pool[kind]:   # [breathing]: the approved slow breath
+                    clip = cue_pool[kind][0]
+                    gap = breath_gap(clip, sr, gap, peak, 0.0, end_pad=0.3 if cut_s else None, under_db=a.cue_inhale_under_db if kind == "inhale" else 14.0)
                 else:
                     clip = breaths[kind][n_breath[kind] % len(breaths[kind])]
                     gap = breath_gap(clip, sr, gap, peak, tgt, slow=cued, end_pad=0.3 if cut_s else None)   # tag: breathe, then speak
