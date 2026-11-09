@@ -302,11 +302,26 @@ def load_breaths(folder: str) -> dict:
     f = Path(folder) / "breaths.json"
     out: dict = {"inhale": [], "exhale": []}
     if not f.exists(): log(f"no breaths in {folder}"); return out
+    picked: dict = {"inhale": [], "exhale": []}
+    rej = Path(folder) / "rejected.txt"            # clips a listener turned down (e.g. an "exhale" heard as a nasal inhale)
+    rejected = {l.split("#")[0].strip() for l in rej.read_text().splitlines()} if rej.exists() else set()
     for r in sorted(json.loads(f.read_text()), key=lambda r: -r["dur"]):
-        if r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15:
-            out[r["kind"]].append(sf.read(Path(folder) / r["file"], dtype="float32")[0])
-    log(f"breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales")
+        if r["file"] in rejected: continue
+        if not (r["flatness"] >= 0.4 and r["centroid"] >= 2000 and r["dur"] >= 0.45 and r["over_floor_db"] >= 15): continue
+        if "clap" in r and not plain_breath(r): continue
+        out[r["kind"]].append(sf.read(Path(folder) / r["file"], dtype="float32")[0]); picked[r["kind"]].append(r["file"])
+    log(f"breaths: {len(out['inhale'])} inhales, {len(out['exhale'])} exhales; first {picked['inhale'][:2]} {picked['exhale'][:1]}")
     return out
+
+
+def plain_breath(r: dict) -> bool:
+    """A clip score_breaths_v2.py found to be plain air: CLAP v8.6 sure it is breathing and not a moan, mouth sound or
+    mic/fabric noise; most energy above 1 kHz (a throaty breath read as raspy, a voiced "ahh" as a moan) but not all of
+    it (a word's trailing "s"). An exhale must also die away: the ones that swell or hold were heard as nasal inhales."""
+    c = r["clap"]; g = lambda k: c.get(k, 0.0)
+    ok = (g("breathing") >= 0.9 and g("moaning") <= 0.05 and g("oral sounds") <= 0.05 and g("whispering") <= 0.1
+          and g("microphone touching") <= 0.05 and g("fabric rustling") <= 0.05 and 0.05 <= r["low_frac"] <= 0.3)
+    return ok and (r["kind"] == "inhale" or r["slope_db"] <= -4.0)
 
 
 def air_stretch(y: np.ndarray, sr: int, factor: float) -> np.ndarray:
