@@ -792,10 +792,13 @@ def main() -> int:
         return 0
     if a.batch:                                              # many scripts, one model load
         model = load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None)
+        # default_breaths fills these per reference: reset them each row, or every voice gets the first one's set
+        per_ref = {k: getattr(a, k) for k in ("breaths", "cue_breaths", "breath_s", "cue_fade", "tag_breath")}
         for line in open(a.batch, encoding="utf-8"):
             r = json.loads(line)
             if Path(r["out"]).exists(): continue
             a.ref, a.script, a.out = r["ref"], r["script"], r["out"]
+            for k, v in per_ref.items(): setattr(a, k, v)
             Path(a.out).parent.mkdir(parents=True, exist_ok=True)
             try: render(model, a, pauses)
             except Exception as e: log(f"FAILED {a.out}: {type(e).__name__}: {e}")
