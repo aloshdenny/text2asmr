@@ -11,7 +11,7 @@ W="${1:-$HOME/t2a_local/whisper}"
 PY="${T2A_PY:-$HOME/.venvs/t2a/bin/python}"
 cd "$(dirname "$0")/.."
 while :; do
-  last=0; grep -q TRANSCRIBE_DONE "$W/transcribe.log" 2>/dev/null && last=1
+  last=1; for f in "$W"/transcribe_*.log; do grep -q TRANSCRIBE_DONE "$f" 2>/dev/null || last=0; done   # sharded transcribers
   "$PY" scripts/build_yt_whisper_windows.py --work "$W" --out "$W/windows.jsonl"
   PYTHONUNBUFFERED=1 "$PY" scripts/clean_speech_v2.py --manifest "$W/windows.jsonl" --local-audio "$W/audio" --out "$W/data" \
     --device cpu --vram-gb 0 --no-clean --min-clean-vnr 15 --quiet-db 12 --pause-edges --spans-only --max-voiced 0.2 \

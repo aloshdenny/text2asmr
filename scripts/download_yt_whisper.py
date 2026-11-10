@@ -2,7 +2,7 @@
 """Download discover_yt_whisper.py's candidates (audio only) and keep the ones that really are whispered.
 
 Runs on the Mac: the research server's disks are full (2026-11-10), and yt-dlp can read the YouTube session straight
-from the browser here (--cookies-browser chrome; only used once YouTube asks for it). One video at a time, a pause
+from the browser here (--cookies-browser brave; only used once YouTube asks for it). One video at a time, a pause
 between fetches, and every block ("Sign in to confirm", 429) doubles a sleep that a success resets.
 
 Screen: six 40 s pieces spread over the video's middle 80%, pooled, voiced share by pyin (whisper_voicing.py).
@@ -44,7 +44,7 @@ def main() -> int:
     ap.add_argument("--max-voiced", type=float, default=0.25)
     ap.add_argument("--min-active-s", type=float, default=60.0, help="of the 240 s screened, at least this much must be sound")
     ap.add_argument("--pause", type=float, default=8.0)
-    ap.add_argument("--cookies-browser", default="chrome", help="'' never uses cookies")
+    ap.add_argument("--cookies-browser", default="brave", help="'' never uses cookies")
     ap.add_argument("--ytdlp", default="/opt/homebrew/bin/yt-dlp")
     ap.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
@@ -82,6 +82,9 @@ def main() -> int:
         r = subprocess.run(cmd + [f"https://www.youtube.com/watch?v={c['id']}"], capture_output=True, text=True, timeout=1800)
         if r.returncode != 0 or not p.exists():
             err = (r.stderr or "").strip()
+            if "cookies database" in err:                    # wrong browser: every later fetch would fail the same way
+                print(f"  {err[:160]}\n  stopping: pass --cookies-browser for the browser this Mac uses", flush=True)
+                break
             if any(b in err for b in BLOCK):
                 if not use_cookies and a.cookies_browser:
                     use_cookies = True; print("  YouTube asks to sign in: using the browser session from now on", flush=True)

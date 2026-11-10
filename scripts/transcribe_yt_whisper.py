@@ -25,12 +25,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", type=Path, required=True)
     ap.add_argument("--model", default="mlx-community/whisper-large-v3-turbo")
+    ap.add_argument("--shard", default="0/1", help="i/n: this process takes the videos whose crc32 % n == i")
     a = ap.parse_args()
-    import mlx_whisper
+    import mlx_whisper, zlib
+    si, sn = map(int, a.shard.split("/"))
     (a.work / "align").mkdir(exist_ok=True)
     while True:
         kept = [json.loads(l) for l in (a.work / "screened.jsonl").open()] if (a.work / "screened.jsonl").exists() else []
-        todo = [r for r in kept if r.get("keep") and not (a.work / "align" / f"{r['id']}.json").exists()
+        todo = [r for r in kept if r.get("keep") and zlib.crc32(r["id"].encode()) % sn == si and not (a.work / "align" / f"{r['id']}.json").exists()
                 and (a.work / "audio" / f"{r['id']}.m4a").exists()]
         if not todo:
             if "DOWNLOAD_DONE" in (a.work / "download.log").read_text(errors="replace"): break
