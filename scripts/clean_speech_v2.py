@@ -19,6 +19,10 @@ Streams recording by recording (download -> decode -> clean -> tokenise -> delet
 
   python clean_speech_v2.py --manifest <speech_windows_v2.jsonl> --out D:/t2a/t2av2/data --hours 300
   python clean_speech_v2.py --manifest ... --out D:/t2a/t2av2/refs --creators DeclanChance,soundkitten --keep-audio
+
+Whisper data (2026-11-10), on the Mac from local YouTube audio (build_yt_whisper_windows.py's manifest, repo "local"):
+  python clean_speech_v2.py --manifest ~/t2a_local/whisper/windows.jsonl --local-audio ~/t2a_local/whisper/audio \
+      --out ~/t2a_local/whisper/data --device cpu --vram-gb 0 --pause-edges --spans-only --max-voiced 0.2 --hours 200
 """
 from __future__ import annotations
 import argparse, json, os, queue, random, re, subprocess, sys, threading, time, zlib
@@ -32,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from content_filter import BLOCK, blocked_title
 from screen_transcripts import AGES, PARENT_INCEST, TERMS
+from whisper_voicing import voiced_share
 
 SR48, SR24, SR16 = 48_000, 24_000, 16_000
 TOK16, TOK24 = 640, 960                     # samples per S3 token (40 ms) at 16 / 24 kHz
@@ -95,7 +100,7 @@ class FinalScreen:
 
 
 def edge(x16: np.ndarray, t: float, voice_db: float, side: str, need: float = 0.3, slack: float = 0.4,
-         keep: float = 0.2) -> float | None:
+         keep: float = 0.2, margin: float = 25.0) -> float | None:
     """Where a span may begin (side "start", t = first word's aligned start) or end ("end", t = last word's aligned
     end): `keep` s into a real pause of at least `need` s, quiet = 25 dB under the voice. Up to `slack` s of sound
     between the aligned time and the pause belongs to the word (the aligner starts words late and ends them early:
@@ -109,7 +114,7 @@ def edge(x16: np.ndarray, t: float, voice_db: float, side: str, need: float = 0.
     n = (b0 - a0) // h
     if n < 5: return None
     db = 10 * np.log10((x16[a0: a0 + n * h].reshape(n, h).astype(np.float64) ** 2).mean(1) + 1e-12)
-    quiet = db < voice_db - 25
+    quiet = db < voice_db - margin
     order = range(n - 1, -1, -1) if side == "start" else range(n)
     sound = run = 0
     for i in order:
@@ -172,9 +177,20 @@ def main() -> int:
     ap.add_argument("--prefetch", type=int, default=4)
     ap.add_argument("--dl-workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--local-audio", type=Path, default=None, help="manifest rows with repo 'local' read <dir>/<source> instead of the Hub")
+    ap.add_argument("--device", default="cuda", help="cuda | mps | cpu")
+    ap.add_argument("--quiet-db", type=float, default=25.0,
+                    help="a pause (span edge, stitched gap) is this far under the voice. A whisper stands only ~20 dB over "
+                         "the room (median of 48 YouTube whisper windows), so at 25 no whisper span had an edge: use 12")
+    ap.add_argument("--no-clean", action="store_true",
+                    help="skip DeepFilterNet (whisper data: even capped at 30 dB it took the full 30 dB off a quiet whisper "
+                         "in 56 of 58 windows, 2026-11-10); --min-clean-vnr then applies to the raw audio")
+    ap.add_argument("--max-voiced", type=float, default=0.0,
+                    help="drop windows whose voiced share (whisper_voicing.py, pyin) is above this; 0 = no check. Whisper data: 0.2")
     ap.add_argument("--vram-gb", type=float, default=6.0, help="cap this process's CUDA memory: uncapped, its cache grew to 15 GB")
     a = ap.parse_args()
-    if a.vram_gb: torch.cuda.set_per_process_memory_fraction(a.vram_gb * 2**30 / torch.cuda.get_device_properties(0).total_memory)
+    dev = a.device
+    if a.vram_gb and dev == "cuda": torch.cuda.set_per_process_memory_fraction(a.vram_gb * 2**30 / torch.cuda.get_device_properties(0).total_memory)
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     from huggingface_hub import hf_hub_download
     a.out.mkdir(parents=True, exist_ok=True)
@@ -213,10 +229,14 @@ def main() -> int:
     # ---- models ----
     from chatterbox.tts import ChatterboxTTS
     from chatterbox.models.s3gen.utils.mel import mel_spectrogram
-    tts = ChatterboxTTS.from_pretrained("cuda")
-    del tts.t3; torch.cuda.empty_cache()
+    if dev != "cuda":                                    # chatterbox checkpoints are saved on cuda; map them
+        _load = torch.load
+        torch.load = lambda *x, **k: _load(*x, **{**k, "map_location": torch.device("cpu")})
+    tts = ChatterboxTTS.from_pretrained(dev)
+    del tts.t3
+    if dev == "cuda": torch.cuda.empty_cache()
     tok, ve, campp = tts.s3gen.tokenizer, tts.ve, tts.s3gen.speaker_encoder
-    dfm, dfs, enhance = init_deepfilter()
+    dfm, dfs, enhance = init_deepfilter() if not a.no_clean else (None, None, None)
     import torchaudio.functional as AF
 
     def clean48(x48: np.ndarray) -> np.ndarray:
@@ -234,7 +254,7 @@ def main() -> int:
         return out / np.maximum(wsum, 1e-6)
 
     def rs(x: np.ndarray, sr: int) -> np.ndarray:
-        return AF.resample(torch.from_numpy(x).cuda(), SR48, sr).cpu().numpy()
+        return AF.resample(torch.from_numpy(x).to(dev), SR48, sr).cpu().numpy()
 
     # ---- network + decode ahead of the GPU ----
     q: queue.Queue = queue.Queue(maxsize=a.prefetch)
@@ -245,6 +265,10 @@ def main() -> int:
         while True:
             with lock: k = next(it, None)
             if k is None: q.put(None); return
+            if k[0] == "local":
+                try: q.put((k, decode48(str(a.local_audio / k[1]))))
+                except Exception as e: log(f"  failed {k[1]}: {type(e).__name__} {str(e)[:100]}"); q.put((k, None))
+                continue
             for i in range(4):
                 try:
                     p = hf_hub_download(k[0], k[1], repo_type="dataset", local_dir=str(dl))
@@ -300,8 +324,8 @@ def main() -> int:
             for s, e in spans:
                 if regions and s <= regions[-1][1] + 6.5: regions[-1][1] = max(regions[-1][1], e)
                 else: regions.append([s, e])
-            c48 = np.zeros_like(x48)
-            for s, e in regions:
+            c48 = x48 if a.no_clean else np.zeros_like(x48)
+            for s, e in ([] if a.no_clean else regions):
                 c48[int(s * SR48): int(e * SR48)] = clean48(x48[int(s * SR48): int(e * SR48)])
             raw16, c16, c24 = rs(x48, SR16), rs(c48, SR16), rs(c48, SR24)
             del x48, c48
@@ -310,9 +334,14 @@ def main() -> int:
             for w in ws:
                 rv, rf = level_stats(raw16, w["start"], w["end"]); cv, cf = level_stats(c16, w["start"], w["end"])
                 keep = (cv - cf) >= a.min_clean_vnr and (rv - cv) <= a.max_voice_drop and w["end"] <= dur
+                vs = None
+                if keep and a.max_voiced:                   # whisper data: the window itself must be whispered
+                    vs = voiced_share(raw16[int(w["start"] * SR16): int(w["end"] * SR16)], SR16)
+                    keep = vs == vs and vs <= a.max_voiced
+                    tot["voiced dropped"] += not keep
                 st.append({"uid": w["uid"], "creator": w["creator"], "repo": repo, "dur": w["dur"], "raw_vnr": round(rv - rf, 1),
                            "clean_vnr": round(cv - cf, 1), "raw_floor": round(rf, 1), "voice": round(cv, 1),
-                           "voice_drop": round(rv - cv, 1), "keep": bool(keep)})
+                           "voice_drop": round(rv - cv, 1), "voiced": None if vs is None else round(vs, 3), "keep": bool(keep)})
                 tot["windows"] += 1; tot["kept"] += keep; tot["kept_s"] += w["dur"] * keep; tot["raw_s"] += w["dur"]
             for s in st: stats_f.write(json.dumps(s) + "\n")
             stats_f.flush()
@@ -328,7 +357,7 @@ def main() -> int:
                 seg16.append(c16[a16: a16 + n * TOK16]); seg24.append(c24[a24: a24 + n * TOK24])
             wtok = tokens_of(seg16) if seg16 else []
             with torch.no_grad():                       # one at a time: a padded batch pools the padding into the x-vector
-                xv = [campp.inference([torch.from_numpy(x).cuda()]).squeeze(0).cpu() for x in seg16]
+                xv = [campp.inference([torch.from_numpy(x).to(dev)]).squeeze(0).cpu() for x in seg16]
             for i, (w, s) in enumerate(kept_w):
                 if a.keep_audio:
                     import soundfile as sf
@@ -336,7 +365,7 @@ def main() -> int:
                 mel = None
                 if mel_s < a.mel_hours * 3600:
                     with torch.no_grad():
-                        mel = mel_spectrogram(torch.from_numpy(seg24[i]).cuda()[None]).squeeze(0).cpu()   # (80, 2n)
+                        mel = mel_spectrogram(torch.from_numpy(seg24[i]).to(dev)[None]).squeeze(0).cpu()   # (80, 2n)
                     n = min(len(wtok[i]), mel.shape[1] // 2); mel = mel[:, : 2 * n].half(); wtok[i] = wtok[i][:n]
                     mel_s += w["dur"]
                 rows.append({"kind": "win", "uid": w["uid"], "creator": w["creator"], "repo": repo, "dur": w["dur"],
@@ -345,8 +374,8 @@ def main() -> int:
             # ---- T3 rows: stitched spans of consecutive clean windows ----
             idx = {w["uid"]: j for j, w in enumerate(ws)}
             # where a span may start / end: in a real pause before its first word / after its last (None = mid-flow)
-            e0 = {w["uid"]: edge(c16, w["start"], s["voice"], "start") for w, s in kept} if a.pause_edges else {}
-            e1 = {w["uid"]: edge(c16, w["end"], s["voice"], "end") for w, s in kept} if a.pause_edges else {}
+            e0 = {w["uid"]: edge(c16, w["start"], s["voice"], "start", margin=a.quiet_db) for w, s in kept} if a.pause_edges else {}
+            e1 = {w["uid"]: edge(c16, w["end"], s["voice"], "end", margin=a.quiet_db) for w, s in kept} if a.pause_edges else {}
             beg = lambda w: e0[w["uid"]] if a.pause_edges else w["start"]
             fin = lambda w: e1[w["uid"]] if a.pause_edges else w["end"]
             chains, cur, target = [], [], 0.0
@@ -356,7 +385,7 @@ def main() -> int:
                     why_not = ("not adjacent" if idx[w["uid"]] != idx[pw["uid"]] + 1 else "gap too long" if not 0 <= g <= a.max_gap_s
                                else "target reached" if w["end"] - cur[0][0]["start"] > target
                                else "too many words" if sum(len(x["text"].split()) for x, _ in cur) + len(w["text"].split()) > a.max_words
-                               else "gap not quiet" if not gap_quiet(c16, pw["end"], w["start"], max(ps["voice"], s["voice"])) else "")
+                               else "gap not quiet" if not gap_quiet(c16, pw["end"], w["start"], max(ps["voice"], s["voice"]), margin=a.quiet_db) else "")
                     if why_not in ("target reached", "too many words") and a.pause_edges and (fin(pw) is None or beg(w) is None) \
                             and w["end"] - cur[0][0]["start"] <= a.max_span_s:
                         why_not = ""                    # no pause to break at here: run on to one (within --max-span-s)
