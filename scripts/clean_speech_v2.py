@@ -189,6 +189,9 @@ def main() -> int:
                     help="window_voicing.py output: precomputed voiced shares (uid -> voiced); windows missing from it are computed here")
     ap.add_argument("--max-voiced", type=float, default=0.0,
                     help="drop windows whose voiced share (whisper_voicing.py, pyin) is above this; 0 = no check. Whisper data: 0.2")
+    ap.add_argument("--tok-batch", type=int, default=16, help="windows per S3 tokenizer call (4 on a 4 GB card)")
+    ap.add_argument("--load-cpu", action="store_true",
+                    help="load Chatterbox on the CPU and move only s3gen + the voice encoder to --device (a 4 GB card: T3 alone is 2 GB)")
     ap.add_argument("--vram-gb", type=float, default=6.0, help="cap this process's CUDA memory: uncapped, its cache grew to 15 GB")
     a = ap.parse_args()
     dev = a.device
@@ -232,11 +235,14 @@ def main() -> int:
     # ---- models ----
     from chatterbox.tts import ChatterboxTTS
     from chatterbox.models.s3gen.utils.mel import mel_spectrogram
-    if dev != "cuda":                                    # chatterbox checkpoints are saved on cuda; map them
+    if dev != "cuda" or a.load_cpu:                      # chatterbox checkpoints are saved on cuda; map them
         _load = torch.load
         torch.load = lambda *x, **k: _load(*x, **{**k, "map_location": torch.device("cpu")})
-    tts = ChatterboxTTS.from_pretrained(dev)
+    tts = ChatterboxTTS.from_pretrained("cpu" if a.load_cpu else dev)
     del tts.t3
+    if a.load_cpu:
+        torch.load = _load
+        tts.s3gen.to(dev); tts.ve.to(dev); tts.device = dev
     if dev == "cuda": torch.cuda.empty_cache()
     tok, ve, campp = tts.s3gen.tokenizer, tts.ve, tts.s3gen.speaker_encoder
     dfm, dfs, enhance = init_deepfilter() if not a.no_clean else (None, None, None)
@@ -257,7 +263,7 @@ def main() -> int:
         return out / np.maximum(wsum, 1e-6)
 
     def rs(x: np.ndarray, sr: int) -> np.ndarray:
-        return AF.resample(torch.from_numpy(x).to(dev), SR48, sr).cpu().numpy()
+        return AF.resample(torch.from_numpy(x).to("cpu" if a.load_cpu else dev), SR48, sr).cpu().numpy()   # 2 h at 48 kHz is 1.4 GB
 
     # ---- network + decode ahead of the GPU ----
     q: queue.Queue = queue.Queue(maxsize=a.prefetch)
@@ -306,8 +312,8 @@ def main() -> int:
     @torch.no_grad()
     def tokens_of(wavs16: list[np.ndarray]) -> list[torch.Tensor]:
         out = []
-        for b in range(0, len(wavs16), 16):
-            st, sl = tok.forward(wavs16[b:b + 16])
+        for b in range(0, len(wavs16), a.tok_batch):
+            st, sl = tok.forward(wavs16[b:b + a.tok_batch])
             out += [st[i, :sl[i]].cpu() for i in range(len(sl))]
         return out
 

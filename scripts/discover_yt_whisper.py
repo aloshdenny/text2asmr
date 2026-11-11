@@ -31,6 +31,28 @@ QUERIES = [
     "asmr whispered history", "asmr whisper q&a", "asmr whispered facts", "asmr whispered tarot",
     "asmr whispering spa roleplay", "asmr whispered doctor roleplay", "asmr whispered haircut roleplay",
 ]
+MORE = [   # second pass (2026-11-11): deeper searches and themes the first list missed
+    "whispered asmr for sleep", "asmr whisper only", "asmr whispering only no music", "asmr inaudible free whisper",
+    "asmr whispered storytime", "asmr whispered life update", "asmr whisper get ready with me", "asmr whispered makeup tutorial",
+    "asmr whispered unboxing", "asmr whispered show and tell", "asmr whispered collection", "asmr whispered review",
+    "asmr whispered news", "asmr whispered recipe", "asmr whispered travel", "asmr whispered gaming",
+    "asmr whispered lecture", "asmr whispered science", "asmr whispered space facts", "asmr whispered animal facts",
+    "asmr whispered geography", "asmr whispered language lesson", "asmr whispered spelling your name",
+    "asmr whispered counting", "asmr whispered countdown to sleep", "asmr whispered sleep hypnosis",
+    "asmr whispered sleep story for adults", "asmr whispered fairy tale", "asmr whispered classic literature",
+    "asmr whispered bible reading", "asmr whispered quran recitation", "asmr whispered journal reading",
+    "asmr whispered letter reading", "asmr whispered dictionary", "asmr whispered menu reading",
+    "asmr whispered catalog", "asmr whispered magazine", "asmr whispered page turning reading",
+    "asmr whispered interview", "asmr whispered podcast", "asmr whispered ramble about life",
+    "asmr whispered tea and chat", "asmr whispered friend roleplay", "asmr whispered library roleplay",
+    "asmr whispered shop roleplay", "asmr whispered hotel roleplay", "asmr whispered eye exam",
+    "asmr whispered cranial nerve exam", "asmr whispered personal attention", "asmr whisper scottish",
+    "asmr whisper irish accent", "asmr whisper british accent", "asmr whisper australian accent",
+    "asmr whisper southern accent", "asmr whisper french accent english", "asmr whispered german accent english",
+    "asmr whisper indian accent", "asmr whispering mic brushing talking", "binaural whisper asmr",
+    "asmr whispered 3dio", "asmr whisper blue yeti", "asmr whisper old video", "asmr whisper 2016",
+    "asmr whisper 2018", "asmr whisper 2020", "asmr whisper 2023", "asmr whisper 2025",
+]
 WHISPER = re.compile(r"whisper", re.I)
 MIXED = re.compile(r"soft[\s-]*spok|no[\s-]*talk|inaudible|unintelligible|mouth sounds?|tingle immunity|fast", re.I)
 
@@ -51,12 +73,13 @@ def main() -> int:
     ap.add_argument("--max-min", type=float, default=120.0)
     ap.add_argument("--pause", type=float, default=4.0, help="seconds between searches")
     ap.add_argument("--ytdlp", default="/opt/homebrew/bin/yt-dlp")
+    ap.add_argument("--more", action="store_true", help="search MORE after QUERIES (the first list is then mostly 'seen')")
     a = ap.parse_args()
     a.out.parent.mkdir(parents=True, exist_ok=True)
     have = {json.loads(l)["id"]: json.loads(l) for l in a.out.open()} if a.out.exists() else {}
     per_ch = Counter(r["channel"] for r in have.values())
     why = Counter()
-    for q in QUERIES:
+    for q in QUERIES + (MORE if a.more else []):
         for e in search(q, a.per_query, a.ytdlp):
             vid, title, ch = e.get("id"), e.get("title") or "", e.get("channel") or e.get("uploader") or "?"
             dur = (e.get("duration") or 0) / 60
