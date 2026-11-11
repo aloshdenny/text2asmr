@@ -26,16 +26,34 @@ from gemini_vocal_judge import PROMPT, cut, judge, parse
 PRICE_IN, PRICE_OUT = 2e-6, 12e-6          # Pro list price; Flash costs less, so the ledger over-estimates (cap errs safe)
 
 
-def judge_direct(wav: Path, key: str, model: str, thinking: str = "low") -> dict:
+_TOKEN = {"t": None, "at": 0.0}
+_TOKEN_LOCK = threading.Lock()
+
+
+def vertex_token(config: str) -> str:
+    """OAuth token of a gcloud configuration (Vertex AI bills its project's billing account); refreshed every 40 min."""
+    import subprocess
+    with _TOKEN_LOCK:
+        if not _TOKEN["t"] or time.time() - _TOKEN["at"] > 2400:
+            _TOKEN["t"] = subprocess.run(["gcloud", "auth", "print-access-token"], capture_output=True, text=True, check=True,
+                                         env={**os.environ, "CLOUDSDK_ACTIVE_CONFIG_NAME": config}).stdout.strip()
+            _TOKEN["at"] = time.time()
+        return _TOKEN["t"]
+
+
+def judge_direct(wav: Path, key: str, model: str, thinking: str = "low", vertex: tuple | None = None) -> dict:
+    """Gemini API (key) or, with vertex=(project, gcloud config), Vertex AI's global endpoint: same request body."""
     import base64, urllib.request
-    body = {"contents": [{"parts": [{"text": PROMPT}, {"inline_data": {"mime_type": "audio/wav",
+    body = {"contents": [{"role": "user", "parts": [{"text": PROMPT}, {"inline_data": {"mime_type": "audio/wav",
                                                                       "data": base64.b64encode(wav.read_bytes()).decode()}}]}],
             "generationConfig": {"temperature": 0, "maxOutputTokens": 2000,
                                  **({"thinkingConfig": {"thinkingLevel": thinking}} if thinking else {})}}
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+    url = (f"https://aiplatform.googleapis.com/v1/projects/{vertex[0]}/locations/global/publishers/google/models/{model}:generateContent"
+           if vertex else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}")
     for i in range(7):
         try:
-            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+            hdr = {"Content-Type": "application/json", **({"Authorization": f"Bearer {vertex_token(vertex[1])}"} if vertex else {})}
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=hdr)
             d = json.loads(urllib.request.urlopen(req, timeout=240).read())
             u = d.get("usageMetadata") or {}
             cost = u.get("promptTokenCount", 0) * PRICE_IN + (u.get("candidatesTokenCount", 0) + u.get("thoughtsTokenCount", 0)) * PRICE_OUT
@@ -87,12 +105,16 @@ def main() -> int:
     ap.add_argument("--no-verify", action="store_true",
                     help="skip the inline word check (one Mac GPU, serial: ~20 gaps/min); verify_gap_words.py does it later")
     ap.add_argument("--follow", action="store_true", help="keep polling align/ for new transcripts")
-    ap.add_argument("--api", choices=["gemini", "openrouter"], default="gemini")
+    ap.add_argument("--api", choices=["gemini", "vertex", "openrouter"], default="gemini",
+                    help="vertex: Vertex AI on --project via gcloud config --gcloud-config (no 10k/day cap; GCP billing/credits)")
+    ap.add_argument("--project", help="--api vertex: Google Cloud project id")
+    ap.add_argument("--gcloud-config", default="superfloat", help="--api vertex: gcloud configuration holding the account")
     ap.add_argument("--model", default="gemini-3-flash-preview", help="--api gemini model id: 3.1 Pro is capped at 250 requests/day on this project; Flash high ties medium on human labels (0.73 vs 0.74) without its moaning over-calls")
     ap.add_argument("--thinking", default="high", help="Gemini 3 thinkingLevel ('' = model default: ~1,800 thinking tokens, 4x the cost)")
     ap.add_argument("--key-env", default="GOOGLE_API_KEY", help="env var with the Gemini API key (GEMINI_API_KEY has no Pro quota)")
     a = ap.parse_args()
-    key = os.environ[a.key_env if a.api == "gemini" else "OPENROUTER_API_KEY"]
+    key = "" if a.api == "vertex" else os.environ[a.key_env if a.api == "gemini" else "OPENROUTER_API_KEY"]
+    vertex = (a.project, a.gcloud_config) if a.api == "vertex" else None
     out = a.work / "gap_labels.jsonl"
     done = {json.loads(l)["uid"] for l in out.open()} if out.exists() else set()
     ledger = Ledger(a.work / "gemini_ledger.json", a.cap)
@@ -103,7 +125,7 @@ def main() -> int:
         if ledger.over(): return
         wav = tmp / f"{uid}.wav"
         if not cut(str(src), g0 + a.trim, g1 - g0 - 2 * a.trim, wav): return
-        j = judge_direct(wav, key, a.model, a.thinking) if a.api == "gemini" else judge(wav, key)
+        j = judge_direct(wav, key, a.model, a.thinking, vertex) if a.api in ("gemini", "vertex") else judge(wav, key)
         wav.unlink(missing_ok=True)
         ledger.add(j["cost"])
         if j.get("pred") is None and j.get("error"): print(f"  err {uid}: {j['error']}", flush=True); return
