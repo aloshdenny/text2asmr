@@ -21,7 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from whisper_voicing import SR, decode, voiced_mask
 
-BLOCK = ("Sign in to confirm", "HTTP Error 429", "Too Many Requests", "page needs to be reloaded", "confirm you're not a bot")
+BLOCK = ("confirm you’re not a bot", "HTTP Error 429", "Too Many Requests", "page needs to be reloaded", "confirm you're not a bot")
 
 
 def screen(path: str, dur_s: float) -> dict:
@@ -47,6 +47,9 @@ def main() -> int:
     ap.add_argument("--cookies-browser", default="brave", help="'' never uses cookies")
     ap.add_argument("--ytdlp", default="/opt/homebrew/bin/yt-dlp")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--reverse", action="store_true", help="walk the shuffled list from the far end (a second machine)")
+    ap.add_argument("--peer", type=Path, nargs="*", default=[],
+                    help="the other machine's screened.jsonl (synced copy): its videos are skipped here")
     a = ap.parse_args()
     (a.work / "audio").mkdir(parents=True, exist_ok=True)
     out = a.work / "screened.jsonl"
@@ -54,6 +57,13 @@ def main() -> int:
     kept_h = sum(r["min"] for r in seen.values() if r.get("keep")) / 60
     cands = [json.loads(l) for l in a.candidates.open()]
     random.Random(0).shuffle(cands)                          # spread channels and queries over time
+    if a.reverse: cands.reverse()
+
+    def peer_ids() -> set:
+        ids = set()
+        for f in a.peer:
+            if f.exists(): ids |= {json.loads(l)["id"] for l in f.open() if l.strip()}
+        return ids
     use_cookies, backoff, pending = False, 60.0, []
     pool = ProcessPoolExecutor(a.workers)
 
@@ -71,9 +81,10 @@ def main() -> int:
             if keep: kept_h += c["min"] / 60
             print(f"  {'KEEP' if keep else 'drop'} {c['id']} voiced {s['voiced']} active {s['active_s']} s | {c['title'][:60]} | kept {kept_h:.1f} h", flush=True)
 
-    for c in cands:
+    for i, c in enumerate(cands):
         if kept_h >= a.target_h: break
-        if c["id"] in seen: continue
+        if i % 10 == 0: peers = peer_ids()
+        if c["id"] in seen or c["id"] in peers: continue
         collect()
         p = a.work / "audio" / f"{c['id']}.m4a"
         cmd = [a.ytdlp, "-f", "ba[ext=m4a]/ba", "-o", str(p), "--no-playlist", "--no-warnings", "--quiet",
@@ -82,9 +93,12 @@ def main() -> int:
         r = subprocess.run(cmd + [f"https://www.youtube.com/watch?v={c['id']}"], capture_output=True, text=True, timeout=1800)
         if r.returncode != 0 or not p.exists():
             err = (r.stderr or "").strip()
-            if "cookies database" in err:                    # wrong browser: every later fetch would fail the same way
-                print(f"  {err[:160]}\n  stopping: pass --cookies-browser for the browser this Mac uses", flush=True)
-                break
+            if "cookies database" in err or "Operation not permitted" in err:   # browser cookies unreadable here
+                print(f"  {err[:160]}\n  no usable browser cookies: waiting blocks out instead", flush=True)
+                a.cookies_browser = ""; use_cookies = False
+                print(f"  blocked: sleeping {backoff:.0f} s", flush=True)
+                time.sleep(backoff); backoff = min(backoff * 2, 3600)
+                continue
             if any(b in err for b in BLOCK):
                 if not use_cookies and a.cookies_browser:
                     use_cookies = True; print("  YouTube asks to sign in: using the browser session from now on", flush=True)

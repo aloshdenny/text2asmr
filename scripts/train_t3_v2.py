@@ -65,6 +65,8 @@ def main() -> int:
     ap.add_argument("--max-text", type=int, default=MAX_TEXT)
     ap.add_argument("--warmup", type=int, default=300)
     ap.add_argument("--vram-gb", type=float, default=0, help="cap this process's CUDA memory (the card is shared)")
+    ap.add_argument("--amp", choices=["bf16", "none"], default="bf16",
+                    help="none: plain fp32 for cards without bf16 (Kaggle/Colab T4)")
     ap.add_argument("--grad-ckpt", action="store_true", help="gradient checkpointing: 40 s windows (~1,700 positions) do not fit without it")
     a = ap.parse_args()
     if a.vram_gb: torch.cuda.set_per_process_memory_fraction(a.vram_gb * 2**30 / torch.cuda.get_device_properties(0).total_memory)
@@ -140,7 +142,8 @@ def main() -> int:
         dev = backbone.device
         cond = T3Cond(speaker_emb=batch["speaker_emb"].to(dev), cond_prompt_speech_tokens=batch["prompt"].to(dev),
                       emotion_adv=0.5 * torch.ones(len(batch["speaker_emb"]), 1, 1, device=dev))
-        with torch.autocast("cuda", dtype=torch.bfloat16):
+        import contextlib
+        with (torch.autocast("cuda", dtype=torch.bfloat16) if a.amp == "bf16" else contextlib.nullcontext()):
             lt, ls = _causal_lm_losses(ft.t3, cond=cond, text_tokens=batch["text_tokens"].to(dev),
                                        text_lens=batch["text_token_lens"].to(dev), speech_tokens=batch["speech_tokens"].to(dev),
                                        speech_lens=batch["speech_token_lens"].to(dev))

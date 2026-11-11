@@ -28,6 +28,8 @@ def main() -> int:
     ap.add_argument("--shard", default="0/1", help="i/n: this process takes the videos whose crc32 % n == i")
     ap.add_argument("--backend", choices=["mlx", "faster"], default="mlx",
                     help="faster: faster-whisper on CUDA (RunPod), same model and decoding settings")
+    ap.add_argument("--fw-model", default="large-v3-turbo", help="faster backend: name or local CTranslate2 model folder")
+    ap.add_argument("--compute-type", default="float16", help="faster backend: int8_float16 fits a 4 GB card easily")
     ap.add_argument("--reverse", action="store_true", help="newest first, so two machines sharing align/ rarely collide")
     ap.add_argument("--done-flag", default="DOWNLOAD_DONE", help="stop once download.log has this and nothing is left")
     a = ap.parse_args()
@@ -40,8 +42,12 @@ def main() -> int:
                                          hallucination_silence_threshold=2.0, temperature=(0.0, 0.4, 0.8))
             return [(w["start"], w["end"], w["word"], w.get("probability", 1.0)) for s in out["segments"] for w in s.get("words", [])]
     else:
+        import os, sys
+        if os.name == "nt":                                  # Windows: cuBLAS/cuDNN come from the nvidia-* wheels
+            for d in (Path(sys.prefix) / "Lib" / "site-packages" / "nvidia").glob("*/bin"):
+                os.add_dll_directory(str(d)); os.environ["PATH"] = f"{d};{os.environ['PATH']}"
         from faster_whisper import WhisperModel
-        fw = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16")
+        fw = WhisperModel(a.fw_model, device="cuda", compute_type=a.compute_type)
         def transcribe(path):
             segs, _ = fw.transcribe(path, language="en", word_timestamps=True, condition_on_previous_text=True,
                                     initial_prompt=PROMPT, hallucination_silence_threshold=2.0, temperature=[0.0, 0.4, 0.8],

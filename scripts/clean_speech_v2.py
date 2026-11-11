@@ -185,6 +185,8 @@ def main() -> int:
     ap.add_argument("--no-clean", action="store_true",
                     help="skip DeepFilterNet (whisper data: even capped at 30 dB it took the full 30 dB off a quiet whisper "
                          "in 56 of 58 windows, 2026-11-10); --min-clean-vnr then applies to the raw audio")
+    ap.add_argument("--voiced-file", type=Path, default=None,
+                    help="window_voicing.py output: precomputed voiced shares (uid -> voiced); windows missing from it are computed here")
     ap.add_argument("--max-voiced", type=float, default=0.0,
                     help="drop windows whose voiced share (whisper_voicing.py, pyin) is above this; 0 = no check. Whisper data: 0.2")
     ap.add_argument("--vram-gb", type=float, default=6.0, help="cap this process's CUDA memory: uncapped, its cache grew to 15 GB")
@@ -221,6 +223,7 @@ def main() -> int:
             picked.append(k); per_repo[k[0]] += h; per_creator[c] += h
         recs = picked
         log(f"selected {len(recs)} recordings, {dict((r, round(v)) for r, v in per_repo.items())} h, {len(per_creator)} creators")
+    pre_voiced = {r["uid"]: r["voiced"] for r in map(json.loads, open(a.voiced_file))} if a.voiced_file and a.voiced_file.exists() else {}
     done_path = a.out / "done_recordings.txt"
     done = set(done_path.read_text(encoding="utf-8").split("\n")) if done_path.exists() else set()
     todo = [k for k in recs if f"{k[0]}|{k[1]}" not in done]
@@ -336,7 +339,8 @@ def main() -> int:
                 keep = (cv - cf) >= a.min_clean_vnr and (rv - cv) <= a.max_voice_drop and w["end"] <= dur
                 vs = None
                 if keep and a.max_voiced:                   # whisper data: the window itself must be whispered
-                    vs = voiced_share(raw16[int(w["start"] * SR16): int(w["end"] * SR16)], SR16)
+                    vs = pre_voiced.get(w["uid"])
+                    if vs is None: vs = voiced_share(raw16[int(w["start"] * SR16): int(w["end"] * SR16)], SR16)
                     keep = vs == vs and vs <= a.max_voiced
                     tot["voiced dropped"] += not keep
                 st.append({"uid": w["uid"], "creator": w["creator"], "repo": repo, "dur": w["dur"], "raw_vnr": round(rv - rf, 1),

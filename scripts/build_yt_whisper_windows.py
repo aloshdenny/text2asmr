@@ -29,7 +29,10 @@ def main() -> int:
     a = ap.parse_args()
     opt = SimpleNamespace(min_s=2.0, max_s=20.0, max_gap_s=6.0, prompt_s=4.0, max_words=55, max_repeat=3)
     rng = random.Random(0); st = Counter(); rows = []
-    meta = {json.loads(l)["id"]: json.loads(l) for l in (a.work / "screened.jsonl").open()}
+    meta = {}                                                 # screened.jsonl + screened_<machine>.jsonl from the other downloaders
+    for f in sorted(a.work.glob("screened*.jsonl")):
+        for l in f.open():
+            if l.strip(): r = json.loads(l); meta[r["id"]] = r if r.get("keep") or r["id"] not in meta else meta[r["id"]]
     for f in sorted((a.work / "align").glob("*.json")):
         vid = f.stem; m = meta.get(vid)
         if not m or not m.get("keep"): continue
