@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+SPEECH = ("whispering", "normal speech", "soft_speech", "normal_speech", "singing_soft")   # legacy + ontology v2 speech leaves
 PROMPT = "Hi, everyone. Welcome back! Tonight, I thought we could just relax, and I'll whisper you a little story."
 
 
@@ -30,8 +31,12 @@ def main() -> int:
     from faster_whisper import WhisperModel
     fw = WhisperModel(a.fw_model, device="cuda", compute_type=a.compute_type)
     done = {json.loads(l)["uid"] for l in a.out.open(encoding="utf-8")} if a.out.exists() else set()
-    todo = [r for r in map(json.loads, a.labels.open(encoding="utf-8"))
-            if r.get("label") in ("whispering", "normal speech") and "inside" not in r and r["uid"] not in done]
+    files = [a.labels] + [f for f in [a.labels.with_name("gap_labels_v2.jsonl")] if f.exists() and f != a.labels]
+    todo, queued = [], set()
+    for f in files:                                  # legacy labels and the ontology-v2 retag: same gap uids
+        for r in map(json.loads, f.open(encoding="utf-8")):
+            if r.get("label") in SPEECH and "inside" not in r and r["uid"] not in done and r["uid"] not in queued:
+                todo.append(r); queued.add(r["uid"])
     print(f"{len(todo)} speech verdicts to check", flush=True)
     with a.out.open("a", encoding="utf-8") as fh:
         for i, r in enumerate(todo, 1):
