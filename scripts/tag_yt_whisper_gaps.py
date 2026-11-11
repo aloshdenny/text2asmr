@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Vocal-event tags for the gaps inside the whispered YouTube videos (transcribe_yt_whisper.py), so their training
 windows carry [breathing] / [oral sounds] / [moaning] where the creator breathed or made mouth sounds, as the creator
-recordings' windows do (there they came from Qwen3-Omni, later fused with Gemini). Every phrase gap of 0.7-6 s
-(the ones build_speech_windows_v2.windows_for turns into a tag) is cut exactly and judged by gemini_vocal_judge's
+recordings' windows do (there they came from Qwen3-Omni, later fused with Gemini). Every phrase gap of 1.0-6 s
+(build_speech_windows_v2.windows_for tags gaps from 0.7 s; shorter ones stay pauses) is cut 0.25 s inside each end and judged by gemini_vocal_judge's
 prompt and model. A gap judged whispering / normal speech means Whisper missed words there: the window builder
 drops windows over it.
 
@@ -23,14 +23,15 @@ from gemini_vocal_judge import PROMPT, cut, judge, parse
 
 # Gemini API direct (the OpenRouter keys stopped working 2026-11-11). gemini-3.1-pro-preview list price, USD per token:
 # input (audio included) $2/M, output + thinking $12/M -- an estimate from usageMetadata, not a billed figure.
-PRICE_IN, PRICE_OUT = 2e-6, 12e-6
+PRICE_IN, PRICE_OUT = 2e-6, 12e-6          # Pro list price; Flash costs less, so the ledger over-estimates (cap errs safe)
 
 
-def judge_direct(wav: Path, key: str, model: str) -> dict:
+def judge_direct(wav: Path, key: str, model: str, thinking: str = "low") -> dict:
     import base64, urllib.request
     body = {"contents": [{"parts": [{"text": PROMPT}, {"inline_data": {"mime_type": "audio/wav",
                                                                       "data": base64.b64encode(wav.read_bytes()).decode()}}]}],
-            "generationConfig": {"temperature": 0, "maxOutputTokens": 2000}}
+            "generationConfig": {"temperature": 0, "maxOutputTokens": 2000,
+                                 **({"thinkingConfig": {"thinkingLevel": thinking}} if thinking else {})}}
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
     for i in range(7):
         try:
@@ -47,6 +48,24 @@ def judge_direct(wav: Path, key: str, model: str) -> dict:
             return {"pred": None, "error": err[:160].decode(errors="replace"), "cost": 0.0}
 from text2asmr.data.segment import split_alignment
 
+ASR_LOCK = threading.Lock()
+ASR_PROMPT = "Hi, everyone. Welcome back! Tonight, I thought we could just relax, and I'll whisper you a little story."
+
+
+def words_inside(src: Path, g0: float, g1: float, trim: float) -> list[str]:
+    """Whisper (mlx, turbo) over the gap with 2 s of context each side: the words whose middle falls inside the trimmed
+    gap. Gemini calls breathy residue in whisper-ASMR gaps 'whispering' (pilot: 21/27 such gaps held no words), so a
+    speech verdict only drops a window when this finds the words Whisper's long-form pass missed."""
+    import subprocess, numpy as np, mlx_whisper
+    t0 = max(0.0, g0 - 2.0)
+    y = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t0:.3f}", "-t", f"{g1 - t0 + 2.0:.3f}", "-i", str(src),
+                                      "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True).stdout, np.float32)
+    with ASR_LOCK:
+        out = mlx_whisper.transcribe(y, path_or_hf_repo="mlx-community/whisper-large-v3-turbo", language="en",
+                                     word_timestamps=True, initial_prompt=ASR_PROMPT)
+    return [w["word"].strip() for seg in out["segments"] for w in seg.get("words", [])
+            if g0 + trim <= t0 + (w["start"] + w["end"]) / 2 <= g1 - trim]
+
 
 def gaps(align_file: Path, min_gap: float, max_gap: float) -> list[tuple[float, float]]:
     sp = [s for s in split_alignment(json.loads(align_file.read_text()), align_file.stem + ".m4a") if s.kind == "speech"]
@@ -61,11 +80,19 @@ def main() -> int:
     ap.add_argument("--concurrency", type=int, default=16)
     ap.add_argument("--min-gap", type=float, default=0.7)
     ap.add_argument("--max-gap", type=float, default=6.0)
+    ap.add_argument("--trim", type=float, default=0.25,
+                    help="cut this much off each end of a gap: Whisper starts whispered words late and ends them early, so an "
+                         "exact cut holds word tails and Gemini calls it whispering (30/40 in the first pilot)")
+    ap.add_argument("--min-judged", type=float, default=0.5, help="gaps shorter than this after trimming are left as pauses")
+    ap.add_argument("--no-verify", action="store_true",
+                    help="skip the inline word check (one Mac GPU, serial: ~20 gaps/min); verify_gap_words.py does it later")
     ap.add_argument("--follow", action="store_true", help="keep polling align/ for new transcripts")
     ap.add_argument("--api", choices=["gemini", "openrouter"], default="gemini")
-    ap.add_argument("--model", default="gemini-3.1-pro-preview", help="--api gemini model id (the calibrated judge)")
+    ap.add_argument("--model", default="gemini-3-flash-preview", help="--api gemini model id: 3.1 Pro is capped at 250 requests/day on this project; Flash high ties medium on human labels (0.73 vs 0.74) without its moaning over-calls")
+    ap.add_argument("--thinking", default="high", help="Gemini 3 thinkingLevel ('' = model default: ~1,800 thinking tokens, 4x the cost)")
+    ap.add_argument("--key-env", default="GOOGLE_API_KEY", help="env var with the Gemini API key (GEMINI_API_KEY has no Pro quota)")
     a = ap.parse_args()
-    key = os.environ["GEMINI_API_KEY" if a.api == "gemini" else "OPENROUTER_API_KEY"]
+    key = os.environ[a.key_env if a.api == "gemini" else "OPENROUTER_API_KEY"]
     out = a.work / "gap_labels.jsonl"
     done = {json.loads(l)["uid"] for l in out.open()} if out.exists() else set()
     ledger = Ledger(a.work / "gemini_ledger.json", a.cap)
@@ -75,14 +102,16 @@ def main() -> int:
     def one(src: Path, g0: float, g1: float, uid: str):
         if ledger.over(): return
         wav = tmp / f"{uid}.wav"
-        if not cut(str(src), g0, g1 - g0, wav): return
-        j = judge_direct(wav, key, a.model) if a.api == "gemini" else judge(wav, key)
+        if not cut(str(src), g0 + a.trim, g1 - g0 - 2 * a.trim, wav): return
+        j = judge_direct(wav, key, a.model, a.thinking) if a.api == "gemini" else judge(wav, key)
         wav.unlink(missing_ok=True)
         ledger.add(j["cost"])
         if j.get("pred") is None and j.get("error"): print(f"  err {uid}: {j['error']}", flush=True); return
+        row = {"uid": uid, "label": j["pred"], "raw": j.get("raw"), "cost": j["cost"], "dur": round(g1 - g0, 2)}
+        if j["pred"] in ("whispering", "normal speech") and not a.no_verify: row["inside"] = words_inside(src, g0, g1, a.trim)
         with lock:
             with out.open("a") as f:
-                f.write(json.dumps({"uid": uid, "label": j["pred"], "raw": j.get("raw"), "cost": j["cost"], "dur": round(g1 - g0, 2)}) + "\n")
+                f.write(json.dumps(row) + "\n")
             n[0] += 1
             if n[0] % 200 == 0: print(f"[{time.strftime('%T')}] {n[0]} gaps, ${ledger.spent:.2f}", flush=True)
 
@@ -91,7 +120,7 @@ def main() -> int:
         for f in sorted((a.work / "align").glob("*.json")):
             src = a.work / "audio" / f"{f.stem}.m4a"
             if not src.exists(): continue
-            for g0, g1 in gaps(f, a.min_gap, a.max_gap):
+            for g0, g1 in gaps(f, max(a.min_gap, a.min_judged + 2 * a.trim), a.max_gap):
                 uid = f"{f.stem}.m4a_{round(g0 * 1000)}"
                 if uid not in done: jobs.append((src, g0, g1, uid)); done.add(uid)
         if a.limit: jobs = jobs[: a.limit]

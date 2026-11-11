@@ -445,6 +445,7 @@ def main() -> int:
                     s0, s1 = beg(ch[0][0]), fin(ch[-1][0])
                     sf.write(audio_dir / f"span__{rows[-1]['uid'].replace('/', '__')}.wav", c24[int(s0 * SR24): int(s1 * SR24)], SR24)
             pending.append(f"{repo}|{src}")               # done only once its rows exist
+            if dev == "mps": torch.mps.empty_cache()      # MPS keeps every freed buffer: 28 GB after 20 recordings on a 16 GB Mac
         except torch.OutOfMemoryError:
             torch.cuda.empty_cache(); log(f"  OOM on {src}; skipped")
         except Exception as e:

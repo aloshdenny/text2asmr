@@ -10,8 +10,14 @@ W="${1:-$HOME/t2a_local/whisper}"; C="${COLABSSH:?path to the colabssh wrapper}"
 PY="${T2A_PY:-$HOME/.venvs/t2a/bin/python}"
 cd "$(dirname "$0")/.."
 while :; do
+  # a reclaimed free runtime comes back empty: rebuild the env, re-seed the data dir from the Mac's copy, push the code
+  if ! "$C" 'test -x /content/venv/bin/python && nvidia-smi >/dev/null'; then
+    "$C" 'bash -s' < scripts/colab_whisper_setup.sh | tail -1
+    "$C" --rsync -a "$W/data/" colab:/content/w/data/
+    git ls-files 'text2asmr/*.py' 'scripts/*.py' | "$C" --rsync -a --files-from=- ./ colab:/content/code/
+  fi
   "$PY" scripts/build_yt_whisper_windows.py --work "$W" --out "$W/windows.jsonl"
-  "$PY" scripts/window_voicing.py --manifest "$W/windows.jsonl" --audio "$W/audio" --out "$W/voiced.jsonl" --workers 8 | tail -1
+  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 NUMBA_NUM_THREADS=1 "$PY" scripts/window_voicing.py --manifest "$W/windows.jsonl" --audio "$W/audio" --out "$W/voiced.jsonl" --workers 4 | tail -1
   "$C" --rsync -a "colab:/content/w/data/done_recordings.txt" "$W/colab_done.txt" 2>/dev/null
   "$PY" - "$W" > "$W/colab_push.txt" <<'P'
 import json, sys
