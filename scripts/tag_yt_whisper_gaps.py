@@ -150,6 +150,7 @@ def main() -> int:
     ap.add_argument("--follow", action="store_true", help="keep polling align/ for new transcripts")
     ap.add_argument("--menu", choices=["legacy", "v2"], default="legacy",
                     help="v2: every leaf of ontology/ontology_v2.json + up to two more sounds + free-text 'other' -> gap_labels_v2.jsonl")
+    ap.add_argument("--suffix", default="", help="output / ledger name suffix, e.g. _hydrogen for a second labeller next to the first")
     ap.add_argument("--api", choices=["gemini", "vertex", "openrouter"], default="gemini",
                     help="vertex: Vertex AI on --project via gcloud config --gcloud-config (no 10k/day cap; GCP billing/credits)")
     ap.add_argument("--project", help="--api vertex: Google Cloud project id")
@@ -160,10 +161,10 @@ def main() -> int:
     a = ap.parse_args()
     key = "" if a.api == "vertex" else os.environ[a.key_env if a.api == "gemini" else "OPENROUTER_API_KEY"]
     vertex = (a.project, a.gcloud_config) if a.api == "vertex" else None
-    out = a.work / ("gap_labels_v2.jsonl" if a.menu == "v2" else "gap_labels.jsonl")
+    out = a.work / (("gap_labels_v2" if a.menu == "v2" else "gap_labels") + a.suffix + ".jsonl")
     prompt, parser = (PROMPT_V2, parse_v2) if a.menu == "v2" else (PROMPT, parse)
     done = {json.loads(l)["uid"] for l in out.open()} if out.exists() else set()
-    ledger = Ledger(a.work / "gemini_ledger.json", a.cap)
+    ledger = Ledger(a.work / f"gemini_ledger{a.suffix}.json", a.cap)
     lock, n, tmp = threading.Lock(), [0], Path(tempfile.mkdtemp(prefix="gaps_"))
     pool = ThreadPoolExecutor(a.concurrency)
 
