@@ -123,7 +123,7 @@ const KIT = "__KIT_ID__";
 const CLIPS = JSON.parse(document.getElementById("kit-clips").textContent);
 const GROUPS = JSON.parse(document.getElementById("kit-groups").textContent);
 const LABELS = GROUPS.flatMap(g => g[1]);
-const KEYS = "1234567890abcdefghijklmnop".split("");   // more than enough for the label menu
+const KEYS = "1234567890abcdefghijklmnopqrstuvwxyz".split("");   // labels past the 36th are click-only
 const HINT = {"oral sounds": "licking, lip smacks, wet mouth sounds (not kisses)", "background music": "any music under the sound"};
 const $ = id => document.getElementById(id);
 const store = (() => { try { const k = "__probe"; localStorage.setItem(k, "1"); localStorage.removeItem(k); return localStorage; } catch { return null; } })();
@@ -166,9 +166,9 @@ for (const [name, labels] of GROUPS) {
   for (const l of labels) {
     const b = document.createElement("button"); b.className = "chip"; b.type = "button"; b.dataset.label = l;
     b.setAttribute("aria-pressed", "false");
-    const kb = document.createElement("kbd"); kb.textContent = KEYS[k].toUpperCase();
     const t = document.createElement("span"); t.textContent = l; if (HINT[l]) t.title = HINT[l];
-    b.append(kb, t); b.addEventListener("click", () => toggle(l)); grid.appendChild(b); k++;
+    if (k < KEYS.length) { const kb = document.createElement("kbd"); kb.textContent = KEYS[k].toUpperCase(); b.append(kb); }   // menus longer than the shortcut keys: the rest are click-only
+    b.append(t); b.addEventListener("click", () => toggle(l)); grid.appendChild(b); k++;
   }
   $("chips").appendChild(grid);
 }
