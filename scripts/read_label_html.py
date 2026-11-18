@@ -20,7 +20,7 @@ for f in a.files:
     menu = [l for _, labs in json.loads(g.group(1)) for l in labs] if g else None   # labels this kit offered
     for cid, v in (data.get("answers") or {}).items():
         rows.append({"file": f.name, "who": data.get("who"), "kit": data.get("kit"), "clip": cid, **v, **({"menu": menu} if menu else {}),
-                     **({"stratum": key[cid]["stratum"], "uid": key[cid]["uid"]} if cid in key else {})})
+                     **({k: key[cid][k] for k in ("stratum", "uid", "row", "repeat") if k in key[cid]} if cid in key else {})})
     print(f"{f.name}: {data.get('who')!r}, {len(data.get('answers') or {})} labelled, saved {data.get('saved_at')}", file=sys.stderr)
 out = "".join(json.dumps(r) + "\n" for r in rows)
 (a.out.write_text(out) if a.out else sys.stdout.write(out))
