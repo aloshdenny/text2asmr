@@ -150,6 +150,12 @@ def main() -> int:
                     help="jsonl of {uid, labels}: a model labeller's sounds; replaces the physical-sound targets of every row it covers")
     ap.add_argument("--relabel-rows", default="human_train,trigger,replay,human_val",
                     help="row sets --relabel applies to (human_test stays as people heard it)")
+    ap.add_argument("--stems", type=Path, nargs="*", default=[],
+                    help="stem manifests (stem_mixer.py): draw --stem-share of each batch as synthetic mixes with exact labels")
+    ap.add_argument("--stem-share", type=float, default=0.0, help="share of each batch that is a stem mix (0: off, reproduces the run without it)")
+    ap.add_argument("--stem-licences", default="", help="comma list: keep only stems / voice beds with these licence values")
+    ap.add_argument("--stem-voice", type=float, default=0.5, help="P(a mix gets a voice bed from the voice-mix sources)")
+    ap.add_argument("--stem-min-leaf-p", type=float, default=0.0, help="drop pool stems whose leaf head score is lower")
     ap.add_argument("--freeze-tower", action="store_true", help="baseline: train the head on frozen v7 embeddings")
     ap.add_argument("--mix", default="0.25,0.35,0.40", help="batch shares: human, trigger, replay")
     ap.add_argument("--human-weight", type=float, default=3.0)
@@ -197,6 +203,20 @@ def main() -> int:
         return mx, {**r, "y": y, "m": m}
     train_sets = [rows["human_train"], rows["trigger"], rows["replay"]]
     mix = np.array([float(x) for x in a.mix.split(",")]); mix = mix / mix.sum()
+    mixer = None
+    if a.stems and a.stem_share > 0:
+        # stem mixes: clean single sounds layered with a voice bed; labels known exactly. Stems from held-out recordings
+        # (people's val/test) never enter: pool stems are checked against the same split as the people rows.
+        from stem_mixer import StemMixer, MixConfig, read_jsonl
+        lic = {x for x in a.stem_licences.split(",") if x} or None
+        held = {rec_of(r["uid"]) for k in ("human_val", "human_test") for r in rows[k]}
+        st = [r for r in read_jsonl(a.stems, lic) if rec_of(str(r.get("uid", ""))) not in held
+              and (r.get("leaf_p") is None or r["leaf_p"] >= a.stem_min_leaf_p)]
+        vb = [v for v in voices if lic is None or v.get("licence") in lic]
+        mixer = StemMixer(st, vb, MixConfig(p_voice=a.stem_voice))
+        train_sets.append([{"uid": "stem-mix"}])
+        mix = np.append(mix * (1 - a.stem_share), a.stem_share)
+        log(f"stem mixes: {len(st)} stems over {len(mixer.leaves)} leaves, {len(vb)} voice beds, share {a.stem_share}")
     for i, s in enumerate(train_sets):
         if not s: mix[i] = 0
     mix = mix / mix.sum()
@@ -245,10 +265,13 @@ def main() -> int:
     def feeder(seed: int):
         rng = random.Random(seed)
         while not stop.is_set():
-            picks = [train_sets[i][rng.randrange(len(train_sets[i]))] for i in np.random.default_rng(rng.randrange(1 << 30)).choice(3, a.batch, p=mix)]
+            picks = [train_sets[i][rng.randrange(len(train_sets[i]))] for i in np.random.default_rng(rng.randrange(1 << 30)).choice(len(train_sets), a.batch, p=mix)]
             xs, keep = [], []
             for r in picks:
                 try:
+                    if r["uid"] == "stem-mix":
+                        x, info = mixer.mix(rng)
+                        xs.append(x); keep.append({"uid": "stem-mix", "y": info["y"], "m": info["m"], "w": 1.0}); continue
                     x = load_clip(r["path"])
                     if a.voice_mix and voices and rng.random() < a.voice_mix and max(r["y"][j] for j in VOC) < 0.5: x, r = lay_over_voice(x, r, rng)
                     xs.append(x); keep.append(r)
