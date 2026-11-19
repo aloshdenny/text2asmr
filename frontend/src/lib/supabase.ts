@@ -43,8 +43,8 @@ export const avatarSrc = (url?: string | null) =>
 /** One label on the menu. `key` is what labels store; `title` (when set) is what the chip shows instead. */
 export type Option = { key: string; grp: 'Voice' | 'Triggers' | 'NSFW' | 'Other'; hint: string; sort: number; title: string | null }
 
-/** Keyboard shortcuts for the menu, in menu order. R is replay; U, freed when "can't tell" went, comes last. */
-export const KEYS = '1234567890abcdefghijklmnopqstvwxyzu'
+/** Keyboard shortcuts for the menu, in menu order. R is replay; U, freed when "can't tell" went, then ; for the 36th label. */
+export const KEYS = '1234567890abcdefghijklmnopqstvwxyzu;'
 
 export async function loadMenu(): Promise<Option[]> {
   const { data, error } = await supabase.from('label_options').select('key, grp, hint, sort, title').order('sort')
