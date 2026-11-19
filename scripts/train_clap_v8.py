@@ -146,6 +146,10 @@ def main() -> int:
     ap.add_argument("--voice-mix", type=float, default=0.5,
                     help="share of no-voice training rows laid under a training voice (sound -12..+6 dB vs voice, labels unioned); "
                          "0 reproduces v8.6. Two seeds: +0.015/+0.025 physical AP on real held-out clips, +0.07..0.09 on voice-over mixes")
+    ap.add_argument("--relabel", type=Path, default=None,
+                    help="jsonl of {uid, labels}: a model labeller's sounds; replaces the physical-sound targets of every row it covers")
+    ap.add_argument("--relabel-rows", default="human_train,trigger,replay,human_val",
+                    help="row sets --relabel applies to (human_test stays as people heard it)")
     ap.add_argument("--freeze-tower", action="store_true", help="baseline: train the head on frozen v7 embeddings")
     ap.add_argument("--mix", default="0.25,0.35,0.40", help="batch shares: human, trigger, replay")
     ap.add_argument("--human-weight", type=float, default=3.0)
@@ -164,6 +168,17 @@ def main() -> int:
     if a.max_vram_gb:
         torch.cuda.set_per_process_memory_fraction(min(1.0, a.max_vram_gb * 2 ** 30 / torch.cuda.get_device_properties(0).total_memory))
     rows = build_rows(a)
+    if a.relabel:   # physical sounds from the labeller; vocal sounds and everything else stay as they were
+        rl = {(r := json.loads(l))["uid"]: set(r["labels"]) for l in open(a.relabel, encoding="utf-8")}
+        phy = [LABELS.index(c) for c in TRIGGERS]
+        for k in a.relabel_rows.split(","):
+            hit = 0
+            for r in rows[k]:
+                if r["uid"] not in rl: continue
+                y, m = r["y"].copy(), r["m"].copy()
+                for j in phy: y[j] = float(LABELS[j] in rl[r["uid"]]); m[j] = 1.0
+                r["y"], r["m"] = y, m; hit += 1
+            log(f"relabel {k}: {hit}/{len(rows[k])} rows")
     # voice-mix: ASMR sounds are often heard under a voice, but most labelled no-voice rows are clean; lay some over a voice
     # from another training recording (people's speech rows and replay rows that are speech with no physical sound)
     VOC = [LABELS.index(c) for c in ("breathing", "kissing", "oral sounds", "moaning", "whispering", "normal speech")]
