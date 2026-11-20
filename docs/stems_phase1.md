@@ -197,10 +197,67 @@ second most common sound in his gold labels (42 hits), so it is worth a separate
   mixes. The voice beds are the same voices `--voice-mix` uses. Stems from people's held-out recordings never enter.
   With `--stem-share 0` the run is unchanged.
 
-## Step 5 (not started)
+## Step 5: first training run (2026-11-20)
 
-- The planned runs are `stem_s0` and `stem_s1`: `mix_s0` and `mix_s1`'s exact arguments plus
-  `--stems D:/t2a/stems/stems_pool.jsonl D:/t2a/stems/stems_open.jsonl --stem-share 0.25`. They will be scored with
-  `data/gold/gemini/score229.py` against Alosh's labels.
-- **Blocker:** D: has 0.12 GB free and C: has 0.01 GB. A run saves about 0.62 GB per checkpoint, and the open stems need
-  about 0.4 GB, so we need about 2 GB free on D:.
+**Setup.**
+- **Recipe:** `stem_s0` and `stem_s1` use `mix_s0` and `mix_s1`'s recipe (v7 init, `--voice-mix 0.5`, mix 0.2/0.4/0.4,
+  human weight 3, 4,000 steps, batch 48) on the same seeds. On top of that, a quarter of every batch is a stem mix
+  (`--stem-share 0.25`).
+- **Stems:** 13,629 stems over 40 leaves, laid under 1,041 voice beds that come from people's train rows and replay rows.
+  The stems are the pool stems (`stems_pool.jsonl`) plus the FSD50K and AudioSet stems in `stems_open_vad.jsonl`.
+- **Rows:** `D:/t2a/tmp/v84` was deleted in the disk cleanup, so the trainer reads the rebuilt rows dump
+  `D:/t2a/exp_fp/rows_v86.jsonl` with the new `--rows-file` option. Its held-out rows are in `held_labels.jsonl` order.
+  In that file the held-out targets are binarised, so best-checkpoint selection on val can differ slightly from the
+  original.
+- **Control:** `ctrl_rf_s0` reruns mix_s0's recipe on the same rows file with no stems, to check that the rebuild alone
+  doesn't move the numbers.
+- **Server scripts:** the runner is `D:/t2a/exp_fp/fp_stem_run.py` and the predictions come from
+  `D:/t2a/exp_fp/fp_mix_eval_rf.py`, both on the server.
+- **Speech filter:** `scripts/stem_vad_filter.py` drops open stems where Silero VAD hears more than 0.3 s of speech. It
+  dropped 2,656 of 14,294 rows: 21.6% of AudioSet candidates and 14.5% of FSD50K. Mouth and breath stems are exempt.
+
+**Results on Alosh's 229 gold clips.** Macro AP over labels with at least 5 of his positives. The paired bootstrap
+resamples recordings, 1,000 draws.
+
+| model | vocal | physical | physical, test clips only |
+|---|---|---|---|
+| mix_s0 | 0.701 | 0.425 | 0.503 |
+| mix_s1 | 0.690 | 0.456 | 0.576 |
+| stem_s0 | 0.708 | 0.462 | 0.498 |
+| stem_s1 | 0.710 | 0.417 | 0.466 |
+| ctrl_rf_s0 (mix_s0 recipe on the rows file) | 0.711 | 0.429 | 0.503 |
+| **stem minus mix, both seeds** | **+0.012** [−0.010, +0.034] | **+0.000** [−0.042, +0.049] | |
+| seed 0 alone | +0.006 | +0.031 [−0.030, +0.098] | |
+| seed 1 alone | +0.017 | −0.031 [−0.077, +0.020] | |
+| stem_s0 minus ctrl_rf_s0 (same seed, same rows) | −0.003 [−0.026, +0.025] | +0.038 [−0.011, +0.095] | |
+| ctrl_rf_s0 minus mix_s0 (the rows rebuild alone) | +0.009 [−0.016, +0.029] | −0.007 [−0.061, +0.038] | |
+
+- **Per label, averaged over both seeds:**
+  - Up: whispering +0.064, tapping +0.044, microphone touching +0.035, oral sounds +0.030.
+  - Down: sticky −0.039, scratching −0.028.
+  - Each of these labels has only 5 to 54 positives.
+- **External clean clips** (gate_ext48, FSD50K; their uids are excluded from the stems), share where the top physical
+  guess is right: stem_s0 48% and stem_s1 54%, against 53% for ctrl_rf_s0 with no stems. (rl_s0 and rl_s1 got 41%, and
+  scratching was the top guess on 0–2% of scratching clips; it is 45% and 78% with stems and 75% for the control.) So the
+  rise over the older runs comes from the rows file or the current trainer, not from the stems.
+- **Trainer's own test labels:** stem_s0 0.463 and stem_s1 0.456, against mix_s0 0.466, mix_s1 0.455 and ctrl_rf_s0 0.452.
+
+**Reading.**
+- **The rows rebuild is sound.** ctrl_rf_s0 lands within noise of mix_s0 on Alosh's labels, so `rows_v86.jsonl` can
+  stand in for the deleted `tmp/v84` rows.
+- **No reliable gain from stems yet.** With 25% stem mixes, the physical AP on the recordings Alosh labelled is unchanged
+  across both seeds (+0.000). Seed 0 against its matched control leans positive (+0.038; microphone touching +0.054,
+  crinkling +0.049), but seed 1 against mix_s1 leans negative (−0.031), and every interval straddles zero.
+- **No gain on clean clips either.** The control matches the stem runs on the external set.
+- **Why it's flat.** The labels where real recordings most need help (microphone touching, mic_brushing, kissing, wet
+  mouth) have no cleared stems at all, and the stems we do have are mostly Freesound and AudioSet everyday sounds. That's
+  the recording list's job, and phase 2 is the place to test it.
+- **Worth trying next:**
+  - Alosh's own stems for the mic and mouth leaves.
+  - A seed-1 control and a third seed, to tighten the intervals.
+  - A share sweep (0.1 and 0.4).
+- **Costs:**
+  - Stem mixing slows training from 4.3 to about 2.9 it/s, because decoding the mixes happens on the CPU feeder threads.
+  - The first attempt went NaN because a cut that landed on a stem's digital silence gave an empty slice. The mixer now
+    re-cuts or skips those cuts and never returns a non-finite mix. The trainer drops non-finite clips and skips any
+    batch whose loss isn't finite.
