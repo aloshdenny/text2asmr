@@ -127,14 +127,28 @@ def build_rows(a) -> dict[str, list[dict]]:
     return rows
 
 
+def load_rows_file(path: Path, human_weight: float) -> dict[str, list[dict]]:
+    """A dump of build_rows() output, one {kind, uid, path, y[20], m[20]} per line in LABELS order; file order is kept.
+    People's rows get --human-weight like build_rows() gives them."""
+    rows = defaultdict(list)
+    for l in open(path, encoding="utf-8"):
+        r = json.loads(l); k = r["kind"]
+        rows[k].append({"uid": r["uid"], "path": r["path"], "y": np.asarray(r["y"], np.float32), "m": np.asarray(r["m"], np.float32),
+                        "w": human_weight if k.startswith("human_") else 1.0})
+    for k, v in rows.items(): log(f"rows {k}: {len(v)} (from {path.name})")
+    return rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--init", type=Path, required=True, help="CLAP v7 checkpoint dir (warm start)")
     ap.add_argument("--base", default="laion/clap-htsat-unfused")
-    ap.add_argument("--fused", type=Path, required=True)
-    ap.add_argument("--humans", type=Path, nargs="+", required=True)
-    ap.add_argument("--clips", type=Path, nargs="+", required=True, help="pool dirs: clips under pool_*/clips")
-    ap.add_argument("--trigger-manifest", type=Path, nargs="+", required=True,
+    ap.add_argument("--rows-file", type=Path, default=None,
+                    help="load the rows from this build_rows() dump instead of building them (then --fused/--humans/--clips/--trigger-manifest are not needed)")
+    ap.add_argument("--fused", type=Path, default=None)
+    ap.add_argument("--humans", type=Path, nargs="+", default=[])
+    ap.add_argument("--clips", type=Path, nargs="+", default=[], help="pool dirs: clips under pool_*/clips")
+    ap.add_argument("--trigger-manifest", type=Path, nargs="+", default=[],
                     help="manifests whose tier-3 rows (two signals agree on the sound) become trigger rows")
     ap.add_argument("--eval-only", action="store_true",
                     help="score --init (a v8 dir with head.pt) on today's val/test people and the external clips; no training")
@@ -167,13 +181,16 @@ def main() -> int:
     ap.add_argument("--text-lr", type=float, default=5e-6); ap.add_argument("--clip-weight", type=float, default=0.5)
     ap.add_argument("--warmup", type=int, default=150); ap.add_argument("--eval-every", type=int, default=250)
     ap.add_argument("--workers", type=int, default=12); ap.add_argument("--seed", type=int, default=0)
-    a = ap.parse_args(); a.out.mkdir(parents=True, exist_ok=True)
+    a = ap.parse_args()
+    if not a.rows_file and not (a.fused and a.humans and a.clips and a.trigger_manifest):
+        ap.error("give --rows-file, or all of --fused --humans --clips --trigger-manifest")
+    a.out.mkdir(parents=True, exist_ok=True)
     import torch
     from transformers import ClapFeatureExtractor, ClapModel, ClapProcessor
     random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed); dev = "cuda"
     if a.max_vram_gb:
         torch.cuda.set_per_process_memory_fraction(min(1.0, a.max_vram_gb * 2 ** 30 / torch.cuda.get_device_properties(0).total_memory))
-    rows = build_rows(a)
+    rows = load_rows_file(a.rows_file, a.human_weight) if a.rows_file else build_rows(a)
     if a.relabel:   # physical sounds from the labeller; vocal sounds and everything else stay as they were
         rl = {(r := json.loads(l))["uid"]: set(r["labels"]) for l in open(a.relabel, encoding="utf-8")}
         phy = [LABELS.index(c) for c in TRIGGERS]
