@@ -68,7 +68,8 @@ def load_audio(path: str, sr: int = SR) -> np.ndarray:
     return y
 
 
-def rms(x: np.ndarray) -> float: return float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) + 1e-9
+def rms(x: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) + 1e-9 if x.size else 1e-9
 
 
 def env_db(x: np.ndarray, hop: int) -> np.ndarray:
@@ -183,11 +184,16 @@ class StemMixer:
                 except Exception: r = None
             if r is None: continue
             L = int((rng.uniform(3.0, c.dur_s) if rng.random() < c.p_long else rng.uniform(0.3, 3.0)) * sr); L = min(L, n)
-            seg = self._fade(self._cut(y, r, L, rng), rng)
+            ref = rms(y)
+            for _ in range(3):                                  # a cut that lands in the stem's silence would be pure noise
+                seg = self._fade(self._cut(y, r, L, rng), rng)
+                if np.abs(seg).max() > 1e-4 and rms(seg) >= 0.03 * ref: break
+            else: continue
             on = rng.randrange(0, n - L + 1)
-            tr = np.zeros(n, np.float32); tr[on:on + L] = seg / rms(seg[np.abs(seg) > 0] if np.any(seg) else seg)
+            tr = np.zeros(n, np.float32); tr[on:on + L] = seg / rms(seg[np.abs(seg) > 0])
             tr *= 10 ** (rng.uniform(*c.rel_level) / 20)
             tracks.append(tr); meta.append({"leaf": leaf, "legacy": self._legacy(r), "uid": r.get("uid"), "licence": r.get("licence"), "lane": lane})
+        if not tracks: raise ValueError("no usable sound in this draw")
         voice_row = None
         if self.voices and rng.random() < c.p_voice and tracks:
             for _ in range(4):
@@ -197,6 +203,8 @@ class StemMixer:
             if v is not None:
                 L = min(n, len(vy)) if rng.random() < 0.5 else n
                 seg = self._fade(self._cut(vy, {}, L, rng), rng); on = rng.randrange(0, n - L + 1)
+                if not np.any(seg): v = None
+            if v is not None:
                 vt = np.zeros(n, np.float32); vt[on:on + L] = seg / rms(seg)
                 loud = max(rms(t[np.abs(t) > 0]) for t in tracks)
                 vt *= loud * 10 ** (-rng.uniform(*c.sound_vs_voice) / 20)
@@ -212,6 +220,7 @@ class StemMixer:
             mixd = mixd + pink(n, nrng) * 10 ** (rng.uniform(*c.noise_dbfs) / 20) / g
         g = target / rms(mixd); g = min(g, 0.99 / (np.abs(mixd).max() + 1e-9))
         out = (mixd * g).astype(np.float32)
+        if not np.isfinite(out).all(): raise ValueError("non-finite mix")   # callers skip it; one NaN clip would poison training
         # labels: spans per source on its own lane, legacy and leaf targets
         y = np.zeros(len(self.labels), np.float32); m = np.ones(len(self.labels), np.float32)
         spans, leaves = [], set()

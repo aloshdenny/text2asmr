@@ -291,6 +291,7 @@ def main() -> int:
                         xs.append(x); keep.append({"uid": "stem-mix", "y": info["y"], "m": info["m"], "w": 1.0}); continue
                     x = load_clip(r["path"])
                     if a.voice_mix and voices and rng.random() < a.voice_mix and max(r["y"][j] for j in VOC) < 0.5: x, r = lay_over_voice(x, r, rng)
+                    if not np.isfinite(x).all(): continue           # a bad decode must not reach the model
                     xs.append(x); keep.append(r)
                 except Exception: continue
             if not keep: continue
@@ -373,6 +374,7 @@ def main() -> int:
                 same = torch.tensor([[x == y for y in lab] for x in lab], dtype=torch.float32, device=dev)
                 la = (scale * ae[idx] @ te.T).log_softmax(-1); lt = (scale * te @ ae[idx].T).log_softmax(-1)
                 loss = loss + a.clip_weight * (-(la * same).sum(-1) / same.sum(-1) - (lt * same).sum(-1) / same.sum(-1)).mean() / 2
+        if not torch.isfinite(loss): log("non-finite loss, batch skipped"); return 0.0   # never let one bad batch poison the weights
         (loss / a.accum).backward()
         return loss.item()
 
