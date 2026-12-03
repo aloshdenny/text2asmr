@@ -50,6 +50,13 @@ def leaf_legacy(path: Path | None = None) -> dict[str, str]:
     m = dict(EXTRA_LEAVES)
     if p.exists():
         m.update({n["id"]: n["legacy_label"] for n in json.loads(p.read_text())["nodes"] if not n.get("group")})
+        return m
+    # worktrees carry neither ontology/ nor data/: fall back to the gold-2 menu up the tree (leaf -> legacy). Without
+    # either, every leaf would silently become "something else" (it did on 2026-12-03), so fail loudly instead.
+    gold = next((d / "data" / "gold" / "asmr_gold_2.leaves.json" for d in Path(__file__).resolve().parents
+                 if (d / "data" / "gold" / "asmr_gold_2.leaves.json").exists()), None)
+    if gold is None: raise FileNotFoundError(f"no ontology at {p} and no data/gold/asmr_gold_2.leaves.json up the tree")
+    m.update({l["leaf"]: l["legacy"] for l in json.loads(gold.read_text()) if l["leaf"] != "other"})
     return m
 
 

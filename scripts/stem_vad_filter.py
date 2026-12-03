@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 
 MOUTH = {"breathing", "kissing", "oral sounds", "moaning"}
+MOUTH_LEAVES = {"gagging_oral_sex", "*"}  # mouth sounds whose legacy label is "something else"; "*" = mined speech gaps,
+                                          # whose leaf Gemini decides (it rejects any voice, so moans are not lost to VAD)
 
 
 def main() -> int:
@@ -48,7 +50,8 @@ def main() -> int:
             s = done[p]
             if s is None: st["unreadable"] += 1; continue
             r["vad_speech_s"] = s
-            if s > a.max_speech_s and r["legacy"] not in MOUTH: st[f"speech:{r['licence']}"] += 1; continue
+            if s > a.max_speech_s and r["legacy"] not in MOUTH and r.get("leaf") not in MOUTH_LEAVES:
+                st[f"speech:{r['licence']}"] += 1; st[f"speech_leaf:{r.get('leaf')}"] += 1; continue
             fh.write(json.dumps(r) + "\n"); st[f"kept:{r['licence']}"] += 1
             if i % 1000 == 0: print(f"{i}/{len(rows)} {time.time() - t0:.0f}s {dict(st)}", flush=True)
     print("DONE", dict(st), flush=True)
