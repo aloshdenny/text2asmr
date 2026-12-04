@@ -1,0 +1,171 @@
+# Stems phase 3: creator-consented YouTube stems and Gemini re-assignment (2026-12-05)
+
+Phase 2 (`docs/stems_phase2.md`) left a dozen leaves short of 100 checked stems, mic touching worst of all (16): Gemini
+rejected 96% of its windows, usually because it heard a sibling mic leaf instead. Phase 3 adds two things:
+
+1. **New sources**: creator-consented YouTube videos (Alosh asked each creator; list in `data/stems_yt_consented.txt`)
+   and about 40 videos from the Rithmic ASMR channel, picked for the thin leaves by title, mic sounds first.
+2. **Re-assignment**: a window whose intended leaf Gemini does not hear passes as the leaf it does hear, when that leaf
+   is one of the targeted leaves. The same rule was applied again to phase 2's stored Gemini answers, so phase 2's
+   rejected windows came back without new calls.
+
+## Sources
+
+| source | videos | licence |
+|---|---|---|
+| consent list (`data/stems_yt_consented.txt`) | 15: kissing ×3, finger flicking, gagging ×2, massage gun, wet mouth, comb, lotion, sex slapping, 4 chaptered mixed-trigger videos | creators, consented |
+| Rithmic ASMR channel | 41 of 472 (22 h of 272 h): titles with mic touching / tapping, windscreen / mic cover / mic cupping, tongue clicking, mouth sounds, hand sounds, comb, cards | creator, consented |
+
+All four chaptered videos and the comb video are Rithmic videos too, so the channel gives 45 videos in all.
+
+- **Downloads**: yt-dlp 2026.08.19 (`yt-dlp -U` failed with GitHub's 403 rate limit, so the old version ran), audio
+  only, `--sleep-requests 2 --sleep-interval 5 --max-sleep-interval 15`, one download at a time, no cookies. At 03:38
+  every request hit "Sign in to confirm you're not a bot". After a 20-minute pause all 55 videos downloaded, lotion
+  included. The research server was offline (see below), so the fallback through its IP was not needed. Raw audio was
+  deleted after cutting (the info.json files are kept with the scratch files).
+- **Skipped or empty**: `8pnLMlBJ3bE` (Clicky ASMR Sounds) has only clicking chapters, and clicking isn't a thin leaf, so
+  it gave no sources. Ten more Rithmic videos gave no stems:
+  - `5xfbHB7R6Ew`, `eMC-OTtvZF8`, `ZBnESO2zO7c`: no window in their mapped spans passed the cut's activity test.
+  - `6AHReKoh7ko` (55 cut, all failed, whispers), `UIzlRsiJwhw` (30 cut, 16 failed VAD), and `06IL14cnJ8M`,
+    `1WHxRpdh5Iw`, `EQf45uWFbuU`, `SwHPzPvXKcE`, `oNvlFcB35SI` (1–3 windows each): every window failed VAD or Gemini.
+  - `bClFfEfOiUU`: its 3 passing windows were cut by the caps.
+
+  Nothing was minor-coded (titles, chapters and descriptions were checked).
+  No video is in the held-out labels, the gold kits or gate_ext48. Three (SW8wKUMT4hQ, XiU0l946ScU,
+  mrXHczQ9dcQ) are also in asmr-yt-chapters (windows are de-duplicated by uid only, so a window can overlap a phase-2 one).
+- **Leaves**: chapter titles were mapped with phase 2's `leaf_of` rules (one sound per chapter). A video with no chapter
+  that maps takes the leaf hint from the consent list, or the Rithmic title pick. `O-aZFy2uBpg` ("gulping sounds") was
+  hinted as drinking, and the massage gun as vibrator, so that Gemini decides. Script: `stem_yt_p3_sources.py`.
+
+## Pipeline
+
+Same as phase 2, with three changes:
+
+1. **Cut** (`stem_cut_windows.py`): 5–10 s windows inside chapters, or the whole video minus 20 s at each end. The spans
+   were split into 60-s pieces with at most 3 windows each, at most 60 windows per video per leaf, and at most 400 per
+   leaf: 1,371 windows.
+2. **VAD** (`stem_vad_filter.py`): unchanged (mouth and breath leaves exempt). It dropped 42, all on the mic, comb and
+   hand leaves (Rithmic whispers): 1,329 left.
+3. **Gemini** (`stem_gemini_check.py`, gemini-3.1-pro-preview, thinking LOW; gemini-4-hydrogen as the fallback on hard
+   429s, which never triggered): **new rule, re-assignment.** When the intended leaf is not heard, the window passes as
+   Gemini's main sound when:
+   - that sound is one of the 17 targeted leaves (mic, mouth, sex and hand leaves: `REASSIGN_TO`);
+   - every other sound is in its class or is room tone;
+   - and there is no voice or music.
+
+   The rule is restricted to the targeted leaves on purpose. On phase 2's windows an open rule would also have moved
+   ~800 windows into nature, crinkling, clicking, bubbling and so on, and crinkling already fell in phase 2. `--rejudge`
+   applies the rule to phase 2's stored answers without new calls.
+4. **Hand exclusions**:
+   - 31 lotion-video windows that Gemini re-assigned to mouth leaves (wet mouth, licking) were dropped: lotion hand
+     sounds can't be mouth sounds.
+   - Additions to leaves already at target were capped at 100 each (nail tapping, mic brushing, mic scratching): re-assignment
+     wanted to add 311 nail tapping and 224 mic scratching stems, which would have shifted the mix away from the thin
+     leaves (435 rows cut this way).
+5. **Manifest** (`stem_p3_manifest.py`):
+   - The phase-2 manifest (2,871) is unchanged, and new rows are added to it.
+   - The held-out checks are the same as in phase 2, by recording and video id.
+   - De-duplicated by uid.
+   - Capped at 40 per creator per leaf and 150 per creator, counted on top of the creator's phase-2 stems. Rithmic ASMR
+     is capped at 120 per leaf and 600 overall.
+   - The script fails if any new row's legacy label differs from `stem_mixer.leaf_legacy()[leaf]`.
+   - Result: **3,640 stems** (`D:/t2a/stems/p3/stems_p3.jsonl`).
+6. **Legacy mapping check (step 4)**: every new row maps to its class. "Something else" gets only the leaves that belong
+   there (vibrator 60, comb 40, finger flicking 33, gagging 3), as in the gold-2 menu.
+
+## Windows per source, before and after Gemini
+
+Cut / after VAD / passed Gemini / in the manifest, per video, with the leaves the kept stems landed on.
+
+| video | creator | cut / VAD / pass / kept | kept as |
+|---|---|---|---|
+| 4HcwZvxy_dw massage gun (1 h) | Soa ASMR | 60 / 60 / 42 / 40 | vibrator 40 |
+| a91un36DbUw Extreme Wet Kisses | ASMR Marc | 58 / 58 / 44 / 40 | licking_sucking 40 (all re-assigned from kissing) |
+| NFblrnCm_bM Boyfriend Gently Kisses | Shadow Combine | 60 / 60 / 18 / 18 | tongue_clicking 12, wet_mouth 3, licking 3 |
+| FQsJ5RfBQ-M Kissing You To Sleep | ASMR Pretty Princess | 29 / 29 / 3 / 3 | kissing 2, wet_mouth 1 |
+| gCeviI2aR04 Wet Mouth Sounds (1 h) | shayley asmr | 60 / 60 / 26 / 26 | wet_mouth 10, licking 10, tongue_clicking 4, chewing 1, mic_scratching 1 |
+| mrXHczQ9dcQ Pure Fast Hand Sounds | lofiluvasmr | 52 / 52 / 17 / 15 | finger_flicking 14, tongue_clicking 1 |
+| lgUGHBmGXAc Lotion Hand Sounds | Starry Eyed ASMR | 60 / 60 / 33 / 2 | lotion 1, nail_tapping 1 (31 mouth re-assignments dropped by hand) |
+| xpBNFhgwcFo "sus clapping" (17 s) | Sound Effect all FX | 2 / 2 / 0 / 0 | – (Gemini did not hear sex slapping) |
+| tgNLxPv367Y SPEED ASMR (43 s) | The new asmr | 3 / 3 / 0 / 0 | – |
+| O-aZFy2uBpg gulping sounds (26 s) | lemon KITTY CHANNEL AFNAN FAN | 1 / 1 / 0 / 0 | – |
+| XPVkE5l4894 First Time Trying Mouth Sounds | Rithmic ASMR | 53 / 53 / 39 / 39 | wet_mouth 27, tongue_clicking 7, licking 3, chewing/crunching 2 |
+| 6n3YPAov1NU Tk Skt (Layered) | Rithmic ASMR | 60 / 60 / 24 / 21 | tongue_clicking 21 |
+| RcvCfdxaS0Y Pure Comb Sounds | Rithmic ASMR | 60 / 60 / 44 / 29 | comb 11, nail_tapping 10, mic_scratching 4, tongue_clicking 3, mic_touching 1 |
+| 34 mic-titled or chaptered Rithmic videos | Rithmic ASMR | 584 / 544 / 282 / 125 | mic_scratching 42, mic_brushing 33, nail_tapping 23, mic_cover 10, tongue_clicking 9, mic_touching 7, comb 1 |
+| 4 hand-sound Rithmic videos | Rithmic ASMR | 97 / 96 / 42 / 23 | mic_scratching 10, nail_tapping 5, tapping 3, mic_touching 3, finger_flicking 2 |
+| 6AHReKoh7ko Baseball Card | Rithmic ASMR | 55 / 54 / 0 / 0 | – (whispers) |
+| y0JDTnbsHV4 Mic Cupping Whispers | Rithmic ASMR | 60 / 60 / 11 / 10 | tongue_clicking 5, licking 3, mic_scratching 1, wet_mouth 1 |
+| **all 55** | | **1,371 / 1,329 / 626 / 392** | |
+
+Why new windows failed (703 of 1,329): voice or music 310, intended leaf not heard and nothing to re-assign to 284,
+other sounds alongside 81, main sound in another class 28. Of the 626 that passed, 374 were re-assigned. The largest
+moves were:
+- mic_touching → mic_scratching 73, nail_tapping 66, mic_brushing 18
+- kissing → licking_sucking 47, tongue_clicking 12
+- comb → nail_tapping 22
+- finger_flicking → nail_tapping 14, mic_scratching 13
+
+Phase 2's stored answers under the new rule: 619 of 3,536 failures re-assigned (Freesound 242, asmr-yt-chapters 377).
+The largest moves were:
+- mic_touching → nail_tapping 74, mic_brushing 47, mic_scratching 44
+- mic_scratching ↔ mic_brushing 61
+- wet_mouth → tongue_clicking 41
+
+The new rule saved few mic_touching windows (5 of phase 2's, 4 of phase 3's). Gemini rarely names "microphone touching"
+at all, and mostly hears touching as scratching, brushing or nail tapping.
+
+## Stems added per leaf (manifest)
+
+| leaf | phase 2 | added | of which phase-2 windows re-assigned | phase-3 re-assigned | phase-3 as intended | phase 3 total |
+|---|---|---|---|---|---|---|
+| mic_touching | 16 | 16 | 5 | 4 | 7 | **32** |
+| mic_cover | 27 | 37 | 27 | 3 | 7 | **64** |
+| mic_brushing | 135 | 100 (capped) | 67 | 15 | 18 | 235 |
+| mic_scratching | 154 | 100 (capped) | 42 | 40 | 18 | 254 |
+| kissing | 39 | 3 | 1 | 0 | 2 | **42** |
+| wet_mouth | 44 | 53 | 11 | 5 | 37 | 97 |
+| lip_smacking | 1 | 0 | – | – | – | **1** |
+| tongue_clicking | 79 | 136 | 73 | 34 | 29 | 215 |
+| licking_sucking | 62 | 64 | 5 | 46 | 13 | 126 |
+| finger_flicking_snapping | 61 | 33 | 17 | 1 | 15 | 94 |
+| comb_card_riffling | 51 | 40 | 28 | 1 | 11 | 91 |
+| nail_tapping | 99 | 100 (capped) | 61 | 37 | 2 | 199 |
+| vibrator | 41 | 60 | 20 | 0 | 40 | 101 |
+| gagging_oral_sex | 5 | 3 | 3 | 0 | 0 | **8** |
+| sex_slapping_intercourse | 1 | 0 | – | – | – | **1** |
+| moaning | 118 | 17 | 17 | 0 | 0 | 135 |
+| lotion, chewing, crunching, tapping | – | 7 | 0 | 0 | 7 | – |
+| **all** | **2,871** | **769** | **377** | **186** | **206** | **3,640** |
+
+RESULTS_PENDING
+
+## Credits
+
+Creator-consented audio (Alosh asked each creator before sending the links):
+- Rithmic ASMR (youtube.com/@RithmicASMR): 45 videos, mic, mouth, hand, comb and tongue-clicking stems.
+- Soa ASMR: massage gun video (4HcwZvxy_dw).
+- shayley asmr: wet mouth sounds (gCeviI2aR04).
+- ASMR Marc: extreme wet kisses (a91un36DbUw).
+- Shadow Combine: gentle kisses (NFblrnCm_bM).
+- ASMR Pretty Princess: kissing (FQsJ5RfBQ-M).
+- lofiluvasmr: fast hand sounds (mrXHczQ9dcQ).
+- Starry Eyed ASMR: lotion hand sounds (lgUGHBmGXAc).
+- Sound Effect all FX, The new asmr, lemon KITTY CHANNEL AFNAN FAN: downloaded, but no stem passed.
+
+Phase-2 credits (Freesound authors, asmr-yt-chapters channels, roleplay creators) carry over through the phase-2 manifest
+and the re-assigned phase-2 windows, whose rows keep author and licence.
+
+## Files
+
+- Scripts (this branch):
+  - `stem_yt_p3_sources.py` (new);
+  - `stem_gemini_check.py` (re-assignment rule, `--rejudge`, `FALLBACK`);
+  - `stem_p2_finalize.py` (marks re-assigned rows);
+  - `stem_p3_manifest.py` (new).
+- Server:
+  - `D:/t2a/stems/p3/stems_p3.jsonl`, and `D:/t2a/stems/p3/win/` (new windows);
+  - re-assigned phase-2 windows added to `D:/t2a/stems/p2/win/`;
+  - `D:/t2a/exp_fp/fp_stem3_run.py`, `stem3_run.log`, `mix_preds/stem3_*.npz`.
+- Spot-check page: `data/stems_p3_spot/index.html` in the main checkout (gitignored). It has up to 20 added stems per
+  leaf, each marked as re-assigned or as intended.

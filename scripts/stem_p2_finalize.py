@@ -50,11 +50,13 @@ def main() -> int:
         if not c: cnt[(r["leaf"], s)]["unchecked"] += 1; continue
         cnt[(r["leaf"], s)]["checked"] += 1
         reasons[r["leaf"]][c["reason"].split(":")[0]] += 1
+        if c["reason"].startswith("reassigned"): cnt[(r["leaf"], s)]["reassigned_out"] += 1
         if not c["pass"]: continue
         lf = c.get("final_leaf") or r["leaf"]
         cnt[(lf, s)]["pass"] += 1
         row = {**vad[k], "leaf": lf, "legacy": legacy.get(lf, "something else"), "intended_leaf": r["leaf"],
-               "gemini_sounds": c.get("sounds"), "gemini_main": c.get("main"), "local_path": r["path"],
+               "gemini_sounds": c.get("sounds"), "gemini_main": c.get("main"),
+               **({"reassigned": True} if c["reason"].startswith("reassigned") else {}), "local_path": r["path"],
                "path": server_path(r["path"], a.local_root, a.server_root)}
         kept.append(row)
     with open(a.out, "w", encoding="utf-8") as fh:
