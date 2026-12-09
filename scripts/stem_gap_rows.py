@@ -40,7 +40,7 @@ def main():
     covered = set(leaf_legacy.values())
     gap = []
     for l in open(G / "events" / "manifest.jsonl", encoding="utf-8"):
-        r = json.loads(l); path = G / "events" / r["path"]
+        r = json.loads(l); path = G / r["path"]   # manifest paths start at gapds ("events/clips/..."), cutlist paths at gapds/events
         if not (path.exists() and path.stat().st_size > 1000): continue
         pos = {leaf_legacy[x] for x in r["ontology_ids"] if x in leaf_legacy}
         one = {leaf_legacy[x] for x in r["masked_leaves"] if x in leaf_legacy} - pos
@@ -48,6 +48,7 @@ def main():
         uid = f"{src.replace('_', ':', 1)}:{ms}" if src.startswith("tumblr_") else f"yt:{src}:{ms}"
         gap.append({"kind": "gap", "uid": uid, "path": path.as_posix(), "y": [0.9 if c in pos else 0.1 for c in LABELS],
                     "m": [0.0 if (c in one or c not in covered) else 1.0 for c in LABELS]})
+    if len(gap) < 0.99 * len(cuts): raise SystemExit(f"only {len(gap)} of {len(cuts)} gap windows found on disk; rows not written")
     base = (X / "rows_v86.jsonl").read_text(encoding="utf-8").rstrip("\n")
     (X / "rows_v86_gap.jsonl").write_text(base + "\n" + "".join(json.dumps(r) + "\n" for r in gap), encoding="utf-8")
     print(f"ROWS_DONE gap {len(gap)}; positives per label", {c: sum(r['y'][j] > 0.5 for r in gap) for j, c in enumerate(LABELS)}, flush=True)
