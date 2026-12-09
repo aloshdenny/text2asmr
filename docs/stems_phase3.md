@@ -249,3 +249,19 @@ Alosh's 206 gold labels (144 recordings), macro AP, mean of 2 seeds; paired boot
 Vocal: realonly is -0.026 [-0.052, +0.009] vs ctrl and -0.035 [-0.057, -0.005] vs stem3m (the only clearly negative vocal result). Control seed noise on physical: 0.011.
 
 Reading: every non-control arm is +0.03 to +0.07 on physical, none separable from zero, and the order differs from MixBench / ChapterBench (gap windows come out highest here though they were null on both synthetic and chapter sets). Gold-2 has 206 clips, so its intervals are wide. No arm is adopted: real-only stems lose vocal AP, and nothing beats the others reliably across all three yardsticks.
+
+## Idea 3: harder, more varied mixes (2026-12-09/10)
+
+`MixConfig.hard` (trainer flag `--stem-hard`; default mixes unchanged, checked sample-for-sample on 20 seeds): 1-5 sounds, voice up to 24 dB louder than the sound, sounds down to -20 dB relative, per-sound room reverb / spectral tilt / slow level drift (p 0.5), look-alike sounds from the same family layered together (p 0.3). Two recipes, two seeds each, stem share 0.25: `hardm` = library stems, `hardmr` = library + real windows.
+
+| model (mean of 2 seeds) | MixBench multi | MixBench single | ChapterBench | gold-2 vocal | gold-2 physical |
+|---|---|---|---|---|---|
+| ctrl | 0.249 | 0.167 | 0.371 | 0.698 | 0.425 |
+| stem3m (plain mixes) | 0.308 | 0.205 | 0.399 | 0.708 | 0.464 |
+| realm (plain, + real) | 0.316 | 0.214 | 0.395 | 0.688 | 0.454 |
+| hardm | 0.313 | 0.199 | 0.381 | 0.692 | 0.473 |
+| hardmr | 0.302 | 0.192 | 0.401 | 0.700 | 0.442 |
+
+hardm vs stem3m: MixBench +0.004 / -0.006 (null), ChapterBench -0.019 [-0.036, -0.002], gold physical +0.009 [-0.027, +0.030]. hardmr vs realm: MixBench -0.013 / -0.021 (worse, plain-mix benchmark), ChapterBench +0.006, gold physical -0.013, all within noise. Seed noise ~0.01-0.017.
+
+Reading: harder mixes give no reliable gain on any yardstick. hardm is slightly worse than plain stems on real chapters; hardmr is indistinguishable from realm. Mix difficulty is not what limits the stems gain. MixBench uses plain mixes, so its slight drop for hardmr is expected and not evidence against hard mixes.
