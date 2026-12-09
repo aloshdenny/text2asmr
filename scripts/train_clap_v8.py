@@ -169,6 +169,7 @@ def main() -> int:
     ap.add_argument("--stem-share", type=float, default=0.0, help="share of each batch that is a stem mix (0: off, reproduces the run without it)")
     ap.add_argument("--stem-licences", default="", help="comma list: keep only stems / voice beds with these licence values")
     ap.add_argument("--stem-voice", type=float, default=0.5, help="P(a mix gets a voice bed from the voice-mix sources)")
+    ap.add_argument("--stem-hard", action="store_true", help="harder, more varied stem mixes (MixConfig.hard): 1-5 sounds, voices up to 24 dB louder, room/mic colouring, look-alike sounds together")
     ap.add_argument("--stem-min-leaf-p", type=float, default=0.0, help="drop pool stems whose leaf head score is lower")
     ap.add_argument("--freeze-tower", action="store_true", help="baseline: train the head on frozen v7 embeddings")
     ap.add_argument("--mix", default="0.25,0.35,0.40", help="batch shares: human, trigger, replay")
@@ -231,7 +232,7 @@ def main() -> int:
         st = [r for r in read_jsonl(a.stems, lic) if rec_of(str(r.get("uid", ""))) not in held
               and (r.get("leaf_p") is None or r["leaf_p"] >= a.stem_min_leaf_p)]
         vb = [v for v in voices if lic is None or v.get("licence") in lic]
-        mixer = StemMixer(st, vb, MixConfig(p_voice=a.stem_voice))
+        mixer = StemMixer(st, vb, MixConfig.hard(p_voice=a.stem_voice) if a.stem_hard else MixConfig(p_voice=a.stem_voice))
         train_sets.append([{"uid": "stem-mix"}])
         mix = np.append(mix * (1 - a.stem_share), a.stem_share)
         log(f"stem mixes: {len(st)} stems over {len(mixer.leaves)} leaves, {len(vb)} voice beds, share {a.stem_share}")

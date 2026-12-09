@@ -124,6 +124,21 @@ class MixConfig:
     mix_dbfs: tuple = (-35.0, -20.0)
     span_db: float = 30.0
     min_pos_ms: int = 150
+    p_fx: float = 0.0                            # per sound: room reverb, spectral tilt, slow level drift (0 = the plain mixer)
+    p_confuse: float = 0.0                       # a 2nd+ sound is drawn from the same acoustic family as the first
+    tilt_db_oct: float = 4.0
+    rt60: tuple = (0.15, 0.9)
+
+    @classmethod
+    def hard(cls, **kw):
+        """A superset of the default mixes: more sounds, voices up to 24 dB louder, quieter sounds, room and mic colouring,
+        and look-alike sounds layered together."""
+        d = dict(n_sounds=(0.2, 0.3, 0.25, 0.15, 0.1), sound_vs_voice=(-24.0, 6.0), rel_level=(-20.0, 0.0), p_fx=0.5, p_confuse=0.3)
+        d.update(kw); return cls(**d)
+
+
+FAMILIES = [{"tapping", "scratching", "brushing", "microphone touching"}, {"crinkling", "paper rustling", "fabric rustling", "cutting"},
+            {"liquid", "spraying", "sticky"}]
 
 
 class StemMixer:
@@ -138,6 +153,7 @@ class StemMixer:
             if not lf or lf in NOT_SOUNDS or (lf not in self.legacy_of and not r.get("legacy")): continue
             self.by_leaf[lf].append(r)
         self.leaves = sorted(self.by_leaf)
+        self.leaf_leg = {l: self._legacy(self.by_leaf[l][0]) for l in self.leaves}
         w = np.array([len(self.by_leaf[l]) ** self.cfg.balance for l in self.leaves], float)
         self.p_leaf = w / w.sum() if len(w) else w
         self.voices = voices or []
@@ -177,11 +193,36 @@ class StemMixer:
             else: x[-k:] *= r[::-1]
         return x
 
+    def _fx(self, tr: np.ndarray, rng: random.Random, nrng: np.random.Generator) -> np.ndarray:
+        """Room reverb (decaying-noise impulse response), a spectral tilt and a slow gain drift; the level of the active part is kept."""
+        from scipy.signal import fftconvolve
+        sr, n, c = self.sr, len(tr), self.cfg
+        ref = rms(tr[np.abs(tr) > 0]) if np.any(tr) else 1.0
+        if rng.random() < 0.7:                                  # reverb
+            rt = rng.uniform(*c.rt60); t = np.arange(int(min(rt * 1.2, 1.2) * sr)) / sr
+            ir = (nrng.standard_normal(len(t)) * np.exp(-6.9 * t / rt)).astype(np.float32); ir[0] = 1.0; ir /= np.sqrt((ir ** 2).sum())
+            wet = fftconvolve(tr, ir)[:n].astype(np.float32); w = rng.uniform(0.15, 0.6)
+            tr = (1 - w) * tr + w * wet
+        if rng.random() < 0.7:                                  # mic / room colour
+            f = np.fft.rfftfreq(n, 1 / sr); tilt = rng.uniform(-c.tilt_db_oct, c.tilt_db_oct)
+            tr = np.fft.irfft(np.fft.rfft(tr) * 10 ** (tilt * np.log2(np.maximum(f, 100.0) / 1000.0) / 20), n).astype(np.float32)
+        if rng.random() < 0.5:                                  # slow level drift, +-4 dB
+            pts = nrng.uniform(-4, 4, int(n / sr) + 2); tr = tr * 10 ** (np.interp(np.arange(n) / sr, np.arange(len(pts)), pts) / 20).astype(np.float32)
+        cur = rms(tr[np.abs(tr) > 1e-9]) if np.any(np.abs(tr) > 1e-9) else 1.0
+        return (tr * (ref / max(cur, 1e-9))).astype(np.float32)
+
     def mix(self, rng: random.Random) -> tuple[np.ndarray, dict]:
         c, n, sr = self.cfg, self.n, self.sr
         k = 1 + int(np.searchsorted(np.cumsum(c.n_sounds), rng.random() * sum(c.n_sounds)))
         nrng = np.random.default_rng(rng.randrange(1 << 30))
         picked = list(nrng.choice(len(self.leaves), size=min(k, len(self.leaves)), replace=False, p=self.p_leaf))
+        if c.p_confuse > 0 and len(picked) > 1:
+            fam = next((f for f in FAMILIES if self.leaf_leg[self.leaves[picked[0]]] in f), None)
+            for q in range(1, len(picked)):
+                if fam and rng.random() < c.p_confuse:
+                    opts = [i for i, l in enumerate(self.leaves) if self.leaf_leg[l] in fam and i not in picked
+                            and self.leaf_leg[l] != self.leaf_leg[self.leaves[picked[0]]]]
+                    if opts: picked[q] = opts[rng.randrange(len(opts))]
         tracks, meta = [], []
         for lane, li in enumerate(picked):
             leaf = self.leaves[li]; pool = self.by_leaf[leaf]
@@ -199,6 +240,7 @@ class StemMixer:
             on = rng.randrange(0, n - L + 1)
             tr = np.zeros(n, np.float32); tr[on:on + L] = seg / rms(seg[np.abs(seg) > 0])
             tr *= 10 ** (rng.uniform(*c.rel_level) / 20)
+            if c.p_fx > 0 and rng.random() < c.p_fx: tr = self._fx(tr, rng, nrng)
             tracks.append(tr); meta.append({"leaf": leaf, "legacy": self._legacy(r), "uid": r.get("uid"), "licence": r.get("licence"), "lane": lane})
         if not tracks: raise ValueError("no usable sound in this draw")
         voice_row = None
@@ -213,6 +255,7 @@ class StemMixer:
                 if not np.any(seg): v = None
             if v is not None:
                 vt = np.zeros(n, np.float32); vt[on:on + L] = seg / rms(seg)
+                if c.p_fx > 0 and rng.random() < c.p_fx * 0.5: vt = self._fx(vt, rng, nrng)
                 loud = max(rms(t[np.abs(t) > 0]) for t in tracks)
                 vt *= loud * 10 ** (-rng.uniform(*c.sound_vs_voice) / 20)
                 tracks.append(vt); voice_row = v
