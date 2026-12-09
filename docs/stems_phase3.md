@@ -201,3 +201,20 @@ zcode's 42,714 two-labeller windows (479 YouTube recordings + 79 Tumblr rows; no
 | gap s0 / s1 | 0.686 / 0.685 | 0.504 / 0.471 |
 
 Paired over recordings, gap minus control: physical +0.042 [-0.025, +0.072], vocal -0.019 [-0.042, +0.014]. The two seeds disagree (+0.075 vs +0.009). Not adopted.
+
+## MixBench + ChapterBench (2026-12-09)
+
+Two test sets that need no human labels and no GCP. Six models (ctrl / stem3m / gapm, seeds 0 and 1), same recipe as the gap retrain, checkpoints kept on the research server (`D:/t2a/ckpts/<name>/best`).
+
+- **MixBench** (synthetic, certain labels): unseen stems + carved-out recordings mixed under held-out voices, 2,000 multi-sound and 2,000 single-sound clips. Macro AP over 11 physical labels.
+- **ChapterBench** (real audio): 1,114 ten-second windows from 265 creator-titled chapters in 30 public videos (test only, never training). Label = the sound named in the chapter title; negatives are windows from chapters titled with another of our sounds (noisy). Macro AP over 9 labels with at least 5 chapters; bootstrap over videos.
+
+| model (mean of 2 seeds) | MixBench multi | MixBench single | ChapterBench |
+|---|---|---|---|
+| ctrl | 0.249 | 0.168 | 0.371 |
+| stem3m (stems 25 %) | 0.309 | 0.205 | 0.399 |
+| gapm (gap rows 25 %) | 0.241 | 0.165 | 0.368 |
+
+Paired difference vs ctrl (95 % CI): stem3m MixBench multi +0.059 [0.040, 0.076], single +0.037 [0.013, 0.065]; ChapterBench +0.028 [0.002, 0.053]. gapm: null on all three. Seed-to-seed control noise is about 0.01-0.017.
+
+Reading: the stem gain is real on synthetic mixes and carries over to real audio at roughly half the size, with a CI that barely clears zero. The gap windows add nothing on either set. Gold-2 (Alosh's labels) earlier showed no gain from stems, so the stem effect is small outside synthetic conditions.
