@@ -138,7 +138,28 @@ at all, and mostly hears touching as scratching, brushing or nail tapping.
 | lotion, chewing, crunching, tapping | – | 7 | 0 | 0 | 7 | – |
 | **all** | **2,871** | **769** | **377** | **186** | **206** | **3,640** |
 
-RESULTS_PENDING
+## Results (2026-12-09)
+
+Same recipe as phase 2 (share 0.25, rows file, v7 init, 4,000 steps, batch 48), scored on Alosh's gold-2 answers
+(206 clips, 144 recordings), macro AP, paired bootstrap over recordings (1,000 draws).
+
+| run | vocal | physical |
+|---|---|---|
+| ctrl_rf_s0 / s1 (no stems) | 0.711 / 0.699 | 0.429 / 0.461 |
+| stem2_s0 / s1 (phase 2) | 0.700 / 0.698 | 0.501 / 0.450 |
+| stem3_s0 / s1 (phase 3) | 0.702 / 0.697 | 0.459 / 0.446 |
+
+| comparison (both seeds) | physical | vocal |
+|---|---|---|
+| phase 3 minus controls | +0.007 [-0.024, +0.061] | -0.006 [-0.026, +0.015] |
+| phase 3 minus phase 2 | -0.023 [-0.051, +0.035] | +0.001 [-0.021, +0.016] |
+
+Per label, mean of both seeds, controls -> phase 2 -> phase 3: microphone touching 0.567 -> 0.652 -> 0.617;
+crinkling 0.536 -> 0.430 -> 0.535 (phase 2's drop is gone); scratching 0.228 -> 0.238 -> 0.293; moaning 0.829 -> 0.788 -> 0.795.
+
+**Verdict**: not adopted. 769 more checked stems gave no measurable gain over phase 2 or over no stems.
+
+No crowd-majority score: 20 gold clips have 3 or more site answers (30 needed).
 
 ## Credits
 
