@@ -172,6 +172,7 @@ def main() -> int:
     ap.add_argument("--stem-min-leaf-p", type=float, default=0.0, help="drop pool stems whose leaf head score is lower")
     ap.add_argument("--freeze-tower", action="store_true", help="baseline: train the head on frozen v7 embeddings")
     ap.add_argument("--mix", default="0.25,0.35,0.40", help="batch shares: human, trigger, replay")
+    ap.add_argument("--gap-share", type=float, default=0.0, help="batch share for the rows file's 'gap' rows (two-labeller speech-gap windows)")
     ap.add_argument("--human-weight", type=float, default=3.0)
     ap.add_argument("--pos", type=float, default=0.9); ap.add_argument("--neg", type=float, default=0.1)
     ap.add_argument("--batch", type=int, default=48); ap.add_argument("--max-steps", type=int, default=4000)
@@ -234,6 +235,12 @@ def main() -> int:
         train_sets.append([{"uid": "stem-mix"}])
         mix = np.append(mix * (1 - a.stem_share), a.stem_share)
         log(f"stem mixes: {len(st)} stems over {len(mixer.leaves)} leaves, {len(vb)} voice beds, share {a.stem_share}")
+    if a.gap_share > 0:
+        held = {rec_of(r["uid"]) for k in ("human_val", "human_test") for r in rows[k]}
+        gap = [r for r in rows["gap"] if rec_of(r["uid"]) not in held]
+        if not gap: raise SystemExit("--gap-share needs 'gap' rows in --rows-file")
+        train_sets.append(gap); mix = np.append(mix * (1 - a.gap_share), a.gap_share)
+        log(f"gap rows: {len(gap)}, share {a.gap_share}")
     for i, s in enumerate(train_sets):
         if not s: mix[i] = 0
     mix = mix / mix.sum()
