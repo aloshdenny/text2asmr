@@ -10,12 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fuse_labels import LABELS
 from sklearn.metrics import average_precision_score as aps
 ap = argparse.ArgumentParser(); ap.add_argument("--dir", required=True); ap.add_argument("--models", required=True); ap.add_argument("--pairs", default="")
-ap.add_argument("--min-chapters", type=int, default=5); ap.add_argument("--boot", type=int, default=1000); a = ap.parse_args()
-D = Path(a.dir); rows = [json.loads(l) for l in open(D / "chapterbench.jsonl")]
+ap.add_argument("--min-chapters", type=int, default=5); ap.add_argument("--boot", type=int, default=1000)
+ap.add_argument("--exclude-channels", type=Path, default=None, help="file of channel names (one per line) whose windows are dropped, e.g. channels that also supplied training chapters")
+a = ap.parse_args()
+D = Path(a.dir); rows = [json.loads(l) for l in open(D / "chapterbench.jsonl")]; keep = np.arange(len(rows))
+if a.exclude_channels:
+    drop = {l.strip() for l in open(a.exclude_channels, encoding="utf-8") if l.strip()}
+    keep = np.array([i for i, r in enumerate(rows) if r["channel"] not in drop]); rows = [rows[i] for i in keep]
 lab = np.array([r["label"] for r in rows]); vid = np.array([r["video"] for r in rows]); chap = np.array([(r["video"], r["chapter"]) for r in rows], dtype=object)
 nch = {l: len({(r["video"], r["chapter"]) for r in rows if r["label"] == l}) for l in set(lab)}
 LS = [l for l in LABELS if nch.get(l, 0) >= a.min_chapters]
-names = a.models.split(","); P = {n: dict(np.load(D / "preds" / f"{n}.npz"))["p"] for n in names}
+names = a.models.split(","); P = {n: dict(np.load(D / "preds" / f"{n}.npz"))["p"][keep] for n in names}
 
 
 def macro(n, idx=None, per=False):
