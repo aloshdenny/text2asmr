@@ -190,3 +190,14 @@ and the re-assigned phase-2 windows, whose rows keep author and licence.
   - `D:/t2a/exp_fp/fp_stem3_run.py`, `stem3_run.log`, `mix_preds/stem3_*.npz`.
 - Spot-check page: `data/stems_p3_spot/index.html` in the main checkout (gitignored). It has up to 20 added stems per
   leaf, each marked as re-assigned or as intended.
+
+## Gap-window retrain (2026-12-09)
+
+zcode's 42,714 two-labeller windows (479 YouTube recordings + 79 Tumblr rows; none shares a recording with the held-out clips) added as 25% of each batch to the ctrl_rf recipe (`--gap-share 0.25`, rows by `scripts/stem_gap_rows.py`), seeds 0 and 1, scored on Alosh's gold-2 labels.
+
+| | vocal | physical |
+|---|---|---|
+| ctrl_rf s0 / s1 | 0.711 / 0.699 | 0.429 / 0.461 |
+| gap s0 / s1 | 0.686 / 0.685 | 0.504 / 0.471 |
+
+Paired over recordings, gap minus control: physical +0.042 [-0.025, +0.072], vocal -0.019 [-0.042, +0.014]. The two seeds disagree (+0.075 vs +0.009). Not adopted.
