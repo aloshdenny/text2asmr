@@ -218,3 +218,18 @@ Two test sets that need no human labels and no GCP. Six models (ctrl / stem3m / 
 Paired difference vs ctrl (95 % CI): stem3m MixBench multi +0.059 [0.040, 0.076], single +0.037 [0.013, 0.065]; ChapterBench +0.028 [0.002, 0.053]. gapm: null on all three. Seed-to-seed control noise is about 0.01-0.017.
 
 Reading: the stem gain is real on synthetic mixes and carries over to real audio at roughly half the size, with a CI that barely clears zero. The gap windows add nothing on either set. Gold-2 (Alosh's labels) earlier showed no gain from stems, so the stem effect is small outside synthetic conditions.
+
+## Idea 2: real windows as stems (2026-12-09)
+
+`scripts/stem_real_stems.py` turns real 10 s windows (rows_v86_gap: exactly one physical label positive, every voice/mouth label an unmasked negative, then a voice screen with ctrl_mb_s0, p<=0.25) into stems: 4,610 windows from 976 recordings (cap 12 per recording, 600 per label; held-out and MixBench-excluded recordings removed). Two recipes, two seeds each, stem share 0.25: `realm` = sound-library stems + real windows, `realonly` = real windows only.
+
+| model (mean of 2 seeds) | MixBench multi | MixBench single | ChapterBench |
+|---|---|---|---|
+| ctrl | 0.249 | 0.168 | 0.371 |
+| stem3m (library stems) | 0.309 | 0.205 | 0.399 |
+| realm (library + real) | 0.316 | 0.214 | 0.396 |
+| realonly (real only) | 0.279 | 0.185 | 0.415 |
+
+Paired vs ctrl: realm MixBench +0.066 [0.048, 0.080] / +0.046 [0.019, 0.084], ChapterBench +0.025 [-0.001, 0.052]; realonly MixBench +0.029 [0.012, 0.049] / +0.017 [-0.003, 0.048], ChapterBench +0.043 [0.021, 0.062]. realonly vs stem3m: MixBench -0.030 / -0.020 (worse), ChapterBench +0.016 [-0.014, 0.037] (not separable).
+
+Reading: real-only stems are the best on real chapters (the only arm whose interval is clearly above zero and above control by more than seed noise) but worse on synthetic mixes, which is expected since MixBench's labels are clean and its stems come from the library. Combining both (realm) matches the library stems on both sets; no gain over stem3m. Caveat: ChapterBench is one test set of 9 labels from 30 videos, and the real windows carry machine labels. Gold-2 and the held-out clips were not re-checked for these four models.
