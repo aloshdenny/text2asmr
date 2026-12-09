@@ -233,3 +233,19 @@ Reading: the stem gain is real on synthetic mixes and carries over to real audio
 Paired vs ctrl: realm MixBench +0.066 [0.048, 0.080] / +0.046 [0.019, 0.084], ChapterBench +0.025 [-0.001, 0.052]; realonly MixBench +0.029 [0.012, 0.049] / +0.017 [-0.003, 0.048], ChapterBench +0.043 [0.021, 0.062]. realonly vs stem3m: MixBench -0.030 / -0.020 (worse), ChapterBench +0.016 [-0.014, 0.037] (not separable).
 
 Reading: real-only stems are the best on real chapters (the only arm whose interval is clearly above zero and above control by more than seed noise) but worse on synthetic mixes, which is expected since MixBench's labels are clean and its stems come from the library. Combining both (realm) matches the library stems on both sets; no gain over stem3m. Caveat: ChapterBench is one test set of 9 labels from 30 videos, and the real windows carry machine labels. Gold-2 and the held-out clips were not re-checked for these four models.
+
+## Gold-2 check of all ten models (2026-12-09)
+
+Alosh's 206 gold labels (144 recordings), macro AP, mean of 2 seeds; paired bootstrap over recordings vs ctrl (full scores: `docs/stems_gold2_scores_2026-12-09.json`).
+
+| model | vocal | physical | physical diff vs ctrl [95 % CI] |
+|---|---|---|---|
+| ctrl | 0.698 | 0.426 | |
+| stem3m (library stems) | 0.708 | 0.464 | +0.039 [-0.022, +0.091] |
+| gapm (gap windows) | 0.690 | 0.492 | +0.066 [-0.005, +0.105] |
+| realm (library + real) | 0.688 | 0.455 | +0.029 [-0.040, +0.090] |
+| realonly (real only) | 0.672 | 0.472 | +0.046 [-0.027, +0.094] |
+
+Vocal: realonly is -0.026 [-0.052, +0.009] vs ctrl and -0.035 [-0.057, -0.005] vs stem3m (the only clearly negative vocal result). Control seed noise on physical: 0.011.
+
+Reading: every non-control arm is +0.03 to +0.07 on physical, none separable from zero, and the order differs from MixBench / ChapterBench (gap windows come out highest here though they were null on both synthetic and chapter sets). Gold-2 has 206 clips, so its intervals are wide. No arm is adopted: real-only stems lose vocal AP, and nothing beats the others reliably across all three yardsticks.
