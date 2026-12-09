@@ -26,9 +26,16 @@ QUERIES = {
     "crinkling":      ["plastic crinkle", "crinkling", "plastic wrapper", "bubble wrap", "cellophane", "plastic bag crinkle"],
     "cutting":        ["scissors cutting", "cutting paper", "snipping", "cutting sound", "shears"],
     "sticky":         ["sticky tape", "tape peeling", "duct tape", "adhesive tape", "velcro", "sticky sound"],
-    "tapping":        ["finger tapping", "tapping sound", "nail tapping", "knock tapping", "tapping wood"],
-    "scratching":     ["scratching sound", "nail scratching", "scratching surface", "scratch texture"],
-    "liquid":         ["water pouring", "liquid pouring", "water dripping", "pouring sound", "water trickle"],
+    "tapping":        ["finger tapping", "tapping sound", "nail tapping", "knock tapping", "tapping wood", "tapping glass", "tapping plastic",
+                       "fingernail tap", "tapping box", "tapping table"],
+    "scratching":     ["scratching sound", "nail scratching", "scratching surface", "scratch texture", "scratching wood", "scratching fabric",
+                       "fingernail scratch", "scratching cardboard"],
+    "liquid":         ["water pouring", "liquid pouring", "water dripping", "pouring sound", "water trickle", "water glass", "water bottle",
+                       "liquid bubbling", "water splash small", "stirring liquid"],
+    "microphone touching": ["microphone handling", "mic handling noise", "touching microphone", "microphone rubbing", "mic scratching",
+                            "microphone tapping"],
+    "fabric rustling": ["fabric rustling", "cloth rustle", "clothes rustling", "fabric movement", "jacket rustle", "blanket rustle",
+                        "bed sheets", "fabric rubbing"],
 }
 SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -60,6 +67,8 @@ def main() -> int:
     ap.add_argument("--only", default="", help="comma-separated subset of classes")
     ap.add_argument("--min-dur", type=float, default=1.5)
     ap.add_argument("--max-dur", type=float, default=30.0)
+    ap.add_argument("--skip-ids", type=Path, default=None, help="Freesound ids already in our data (one per line); never fetched again")
+    ap.add_argument("--licences", default="", help="comma list of licence kinds to keep: cc0, by (empty: all)")
     ap.add_argument("--sleep", type=float, default=1.1, help="seconds between Freesound requests (free tier: 60/min)")
     a = ap.parse_args()
     token = os.environ["FREESOUND_API_KEY"]
@@ -68,6 +77,12 @@ def main() -> int:
     done = {json.loads(l)["uid"] for l in open(pool, encoding="utf-8")} if pool.exists() else set()
     wanted = {c.strip().replace("_", " ") for c in a.only.split(",") if c.strip()} or set(QUERIES)
     wanted = {c for c in QUERIES if c in wanted or c.replace(" ", "_") in {x.replace(" ", "_") for x in wanted}}
+    skip = set(a.skip_ids.read_text().split()) if a.skip_ids else set()
+    kinds = {x.strip() for x in a.licences.split(",") if x.strip()}
+    def lic_ok(u: str) -> bool:
+        u = (u or "").lower()
+        kind = "cc0" if "publicdomain/zero" in u else "by" if re.search(r"/licenses/by/", u) else "nc" if "-nc" in u else "other"
+        return not kinds or kind in kinds
     pause, stats = [0.0], Counter()
     with open(pool, "a", encoding="utf-8") as pf:
         for cls in sorted(wanted):
@@ -89,7 +104,8 @@ def main() -> int:
                     for r in results:
                         if kept >= a.per_class: break
                         uid = f"fs:{r['id']}"
-                        if uid in done or uid in page_seen: continue
+                        if uid in done or uid in page_seen or str(r["id"]) in skip: stats["skipped-known"] += uid not in done; continue
+                        if not lic_ok(r.get("license")): stats["skipped-licence"] += 1; continue
                         page_seen.add(uid)
                         url = (r.get("previews") or {}).get("preview-hq-mp3")
                         if not url: continue
