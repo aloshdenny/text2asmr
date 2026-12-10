@@ -265,3 +265,22 @@ Reading: every non-control arm is +0.03 to +0.07 on physical, none separable fro
 hardm vs stem3m: MixBench +0.004 / -0.006 (null), ChapterBench -0.019 [-0.036, -0.002], gold physical +0.009 [-0.027, +0.030]. hardmr vs realm: MixBench -0.013 / -0.021 (worse, plain-mix benchmark), ChapterBench +0.006, gold physical -0.013, all within noise. Seed noise ~0.01-0.017.
 
 Reading: harder mixes give no reliable gain on any yardstick. hardm is slightly worse than plain stems on real chapters; hardmr is indistinguishable from realm. Mix difficulty is not what limits the stems gain. MixBench uses plain mixes, so its slight drop for hardmr is expected and not evidence against hard mixes.
+
+## Creator chapter windows as stems (2026-12-10)
+
+Creators of the 44 ranked channels gave permission (user-stated, by phone). `scripts/stem_chap_stems.py` cuts creator-titled chapters (110 videos, 31 channels, ChapterBench's 30 videos and all held-out videos excluded) into 2,325 ten-second windows, labels each with its chapter-title sound, and drops windows where ctrl_mb_s0 hears voice (max vocal prob > 0.25): 1,330 stems from 96 videos (mic touching 462, sticky 205, scratching 174, brushing 147, liquid 84, tapping 82, crinkling 71, cutting 67, spraying 38). Two recipes, two seeds, stem share 0.25: `chapm` = library stems + chapter stems, `chapx` = library + real windows + chapter stems.
+
+| model (mean of 2 seeds) | MixBench multi | MixBench single | ChapterBench (all) | ChapterBench (unseen channels) | gold-2 vocal | gold-2 physical |
+|---|---|---|---|---|---|---|
+| ctrl | 0.249 | 0.168 | 0.371 | 0.448 | 0.698 | 0.426 |
+| stem3m (library) | 0.309 | 0.205 | 0.399 | 0.460 | 0.708 | 0.464 |
+| realm (library + real) | 0.316 | 0.214 | 0.396 | 0.470 | 0.688 | 0.455 |
+| realonly (real only) | 0.279 | 0.185 | 0.415 | 0.505 | 0.672 | 0.472 |
+| chapm (library + chapters) | 0.286 | 0.176 | 0.372 | 0.422 | 0.706 | 0.471 |
+| chapx (library + real + chapters) | 0.315 | 0.209 | 0.406 | 0.466 | 0.694 | 0.447 |
+
+"Unseen channels" drops the 15 ChapterBench channels that also supplied training chapters (496 of 1,114 windows left).
+
+Paired: chapm vs stem3m MixBench -0.023 [-0.031, -0.014] / -0.028 [-0.052, -0.017], ChapterBench -0.027 [-0.047, -0.003] (unseen channels -0.038 [-0.075, +0.007]), gold physical +0.007 [-0.039, +0.051]. chapx vs realm: MixBench -0.001 / -0.005, ChapterBench +0.010 [-0.009, +0.028] (unseen -0.005), gold physical -0.008 [-0.044, +0.016]. chapm vs realonly on ChapterBench (unseen): -0.083 [-0.113, -0.034].
+
+Reading: creator chapters do not help, and adding them to the library stems (chapm) makes the model worse on both MixBench and ChapterBench, even on chapters from the same creators. A chapter title names the headline sound, but a 10 s window inside it often holds other sounds too (a "sticky notes / scribbling" chapter also has paper and tapping), so as single-label stems they teach wrong negatives. When the real windows are present (chapx) the chapters change nothing. The machine-screened real windows (realonly) remain the best source for real audio. Nothing adopted.

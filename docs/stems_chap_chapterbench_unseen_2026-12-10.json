@@ -1,0 +1,182 @@
+{
+ "labels": [
+  "oral sounds",
+  "tapping",
+  "scratching",
+  "crinkling",
+  "brushing",
+  "liquid",
+  "spraying"
+ ],
+ "chapters_per_label": {
+  "oral sounds": 12,
+  "tapping": 30,
+  "scratching": 5,
+  "crinkling": 9,
+  "brushing": 8,
+  "liquid": 16,
+  "spraying": 6
+ },
+ "n_windows": 496,
+ "models": {
+  "ctrl_mb_s0": 0.444,
+  "ctrl_mb_s1": 0.452,
+  "stem3m_s0": 0.451,
+  "stem3m_s1": 0.469,
+  "realm_s0": 0.464,
+  "realm_s1": 0.476,
+  "realonly_s0": 0.51,
+  "realonly_s1": 0.499,
+  "chapm_s0": 0.409,
+  "chapm_s1": 0.434,
+  "chapx_s0": 0.463,
+  "chapx_s1": 0.469
+ },
+ "per_label": {
+  "ctrl_mb_s0": {
+   "oral sounds": 0.616,
+   "tapping": 0.727,
+   "scratching": 0.221,
+   "crinkling": 0.361,
+   "brushing": 0.435,
+   "liquid": 0.485,
+   "spraying": 0.265
+  },
+  "ctrl_mb_s1": {
+   "oral sounds": 0.579,
+   "tapping": 0.757,
+   "scratching": 0.22,
+   "crinkling": 0.362,
+   "brushing": 0.378,
+   "liquid": 0.517,
+   "spraying": 0.355
+  },
+  "stem3m_s0": {
+   "oral sounds": 0.452,
+   "tapping": 0.656,
+   "scratching": 0.237,
+   "crinkling": 0.362,
+   "brushing": 0.569,
+   "liquid": 0.478,
+   "spraying": 0.404
+  },
+  "stem3m_s1": {
+   "oral sounds": 0.503,
+   "tapping": 0.7,
+   "scratching": 0.251,
+   "crinkling": 0.302,
+   "brushing": 0.531,
+   "liquid": 0.52,
+   "spraying": 0.474
+  },
+  "realm_s0": {
+   "oral sounds": 0.516,
+   "tapping": 0.712,
+   "scratching": 0.204,
+   "crinkling": 0.352,
+   "brushing": 0.586,
+   "liquid": 0.493,
+   "spraying": 0.388
+  },
+  "realm_s1": {
+   "oral sounds": 0.583,
+   "tapping": 0.691,
+   "scratching": 0.231,
+   "crinkling": 0.257,
+   "brushing": 0.583,
+   "liquid": 0.513,
+   "spraying": 0.473
+  },
+  "realonly_s0": {
+   "oral sounds": 0.618,
+   "tapping": 0.746,
+   "scratching": 0.226,
+   "crinkling": 0.462,
+   "brushing": 0.541,
+   "liquid": 0.549,
+   "spraying": 0.43
+  },
+  "realonly_s1": {
+   "oral sounds": 0.615,
+   "tapping": 0.74,
+   "scratching": 0.234,
+   "crinkling": 0.363,
+   "brushing": 0.548,
+   "liquid": 0.542,
+   "spraying": 0.449
+  },
+  "chapm_s0": {
+   "oral sounds": 0.47,
+   "tapping": 0.776,
+   "scratching": 0.212,
+   "crinkling": 0.265,
+   "brushing": 0.523,
+   "liquid": 0.475,
+   "spraying": 0.139
+  },
+  "chapm_s1": {
+   "oral sounds": 0.463,
+   "tapping": 0.704,
+   "scratching": 0.23,
+   "crinkling": 0.236,
+   "brushing": 0.539,
+   "liquid": 0.467,
+   "spraying": 0.402
+  },
+  "chapx_s0": {
+   "oral sounds": 0.549,
+   "tapping": 0.702,
+   "scratching": 0.202,
+   "crinkling": 0.231,
+   "brushing": 0.573,
+   "liquid": 0.485,
+   "spraying": 0.497
+  },
+  "chapx_s1": {
+   "oral sounds": 0.482,
+   "tapping": 0.723,
+   "scratching": 0.211,
+   "crinkling": 0.286,
+   "brushing": 0.599,
+   "liquid": 0.541,
+   "spraying": 0.438
+  }
+ },
+ "paired": {
+  "ctrl_mb_s0+ctrl_mb_s1-vs-chapm_s0+chapm_s1": {
+   "diff": -0.027,
+   "ci95": [
+    -0.059,
+    0.027
+   ]
+  },
+  "ctrl_mb_s0+ctrl_mb_s1-vs-chapx_s0+chapx_s1": {
+   "diff": 0.017,
+   "ci95": [
+    -0.015,
+    0.084
+   ]
+  },
+  "stem3m_s0+stem3m_s1-vs-chapm_s0+chapm_s1": {
+   "diff": -0.038,
+   "ci95": [
+    -0.075,
+    0.007
+   ]
+  },
+  "realm_s0+realm_s1-vs-chapx_s0+chapx_s1": {
+   "diff": -0.005,
+   "ci95": [
+    -0.019,
+    0.016
+   ]
+  },
+  "realonly_s0+realonly_s1-vs-chapm_s0+chapm_s1": {
+   "diff": -0.083,
+   "ci95": [
+    -0.113,
+    -0.034
+   ]
+  }
+ }
+}
