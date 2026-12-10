@@ -1,0 +1,210 @@
+{
+ "labels": [
+  "oral sounds",
+  "tapping",
+  "scratching",
+  "crinkling",
+  "brushing",
+  "liquid",
+  "spraying",
+  "microphone touching",
+  "sticky"
+ ],
+ "chapters_per_label": {
+  "oral sounds": 14,
+  "tapping": 59,
+  "scratching": 18,
+  "crinkling": 12,
+  "brushing": 31,
+  "liquid": 22,
+  "spraying": 26,
+  "microphone touching": 64,
+  "sticky": 10
+ },
+ "n_windows": 1114,
+ "models": {
+  "ctrl_mb_s0": 0.379,
+  "ctrl_mb_s1": 0.363,
+  "stem3m_s0": 0.402,
+  "stem3m_s1": 0.396,
+  "realm_s0": 0.379,
+  "realm_s1": 0.412,
+  "realonly_s0": 0.421,
+  "realonly_s1": 0.408,
+  "fsm_s0": 0.408,
+  "fsm_s1": 0.367,
+  "fsx_s0": 0.404,
+  "fsx_s1": 0.403
+ },
+ "per_label": {
+  "ctrl_mb_s0": {
+   "oral sounds": 0.56,
+   "tapping": 0.79,
+   "scratching": 0.292,
+   "crinkling": 0.356,
+   "brushing": 0.279,
+   "liquid": 0.362,
+   "spraying": 0.276,
+   "microphone touching": 0.313,
+   "sticky": 0.187
+  },
+  "ctrl_mb_s1": {
+   "oral sounds": 0.475,
+   "tapping": 0.799,
+   "scratching": 0.278,
+   "crinkling": 0.331,
+   "brushing": 0.274,
+   "liquid": 0.397,
+   "spraying": 0.312,
+   "microphone touching": 0.29,
+   "sticky": 0.107
+  },
+  "stem3m_s0": {
+   "oral sounds": 0.395,
+   "tapping": 0.785,
+   "scratching": 0.27,
+   "crinkling": 0.355,
+   "brushing": 0.283,
+   "liquid": 0.393,
+   "spraying": 0.419,
+   "microphone touching": 0.437,
+   "sticky": 0.277
+  },
+  "stem3m_s1": {
+   "oral sounds": 0.427,
+   "tapping": 0.776,
+   "scratching": 0.242,
+   "crinkling": 0.365,
+   "brushing": 0.277,
+   "liquid": 0.426,
+   "spraying": 0.436,
+   "microphone touching": 0.382,
+   "sticky": 0.235
+  },
+  "realm_s0": {
+   "oral sounds": 0.456,
+   "tapping": 0.787,
+   "scratching": 0.222,
+   "crinkling": 0.334,
+   "brushing": 0.271,
+   "liquid": 0.387,
+   "spraying": 0.366,
+   "microphone touching": 0.379,
+   "sticky": 0.208
+  },
+  "realm_s1": {
+   "oral sounds": 0.521,
+   "tapping": 0.783,
+   "scratching": 0.231,
+   "crinkling": 0.295,
+   "brushing": 0.287,
+   "liquid": 0.407,
+   "spraying": 0.532,
+   "microphone touching": 0.417,
+   "sticky": 0.236
+  },
+  "realonly_s0": {
+   "oral sounds": 0.546,
+   "tapping": 0.807,
+   "scratching": 0.282,
+   "crinkling": 0.425,
+   "brushing": 0.291,
+   "liquid": 0.449,
+   "spraying": 0.412,
+   "microphone touching": 0.456,
+   "sticky": 0.117
+  },
+  "realonly_s1": {
+   "oral sounds": 0.526,
+   "tapping": 0.786,
+   "scratching": 0.269,
+   "crinkling": 0.38,
+   "brushing": 0.292,
+   "liquid": 0.443,
+   "spraying": 0.433,
+   "microphone touching": 0.428,
+   "sticky": 0.116
+  },
+  "fsm_s0": {
+   "oral sounds": 0.489,
+   "tapping": 0.778,
+   "scratching": 0.247,
+   "crinkling": 0.346,
+   "brushing": 0.271,
+   "liquid": 0.407,
+   "spraying": 0.523,
+   "microphone touching": 0.404,
+   "sticky": 0.206
+  },
+  "fsm_s1": {
+   "oral sounds": 0.472,
+   "tapping": 0.809,
+   "scratching": 0.216,
+   "crinkling": 0.332,
+   "brushing": 0.299,
+   "liquid": 0.379,
+   "spraying": 0.114,
+   "microphone touching": 0.347,
+   "sticky": 0.333
+  },
+  "fsx_s0": {
+   "oral sounds": 0.506,
+   "tapping": 0.778,
+   "scratching": 0.263,
+   "crinkling": 0.319,
+   "brushing": 0.282,
+   "liquid": 0.393,
+   "spraying": 0.437,
+   "microphone touching": 0.426,
+   "sticky": 0.235
+  },
+  "fsx_s1": {
+   "oral sounds": 0.485,
+   "tapping": 0.792,
+   "scratching": 0.293,
+   "crinkling": 0.402,
+   "brushing": 0.282,
+   "liquid": 0.413,
+   "spraying": 0.313,
+   "microphone touching": 0.39,
+   "sticky": 0.256
+  }
+ },
+ "paired": {
+  "ctrl_mb_s0+ctrl_mb_s1-vs-fsm_s0+fsm_s1": {
+   "diff": 0.016,
+   "ci95": [
+    -0.01,
+    0.041
+   ]
+  },
+  "ctrl_mb_s0+ctrl_mb_s1-vs-fsx_s0+fsx_s1": {
+   "diff": 0.033,
+   "ci95": [
+    0.009,
+    0.052
+   ]
+  },
+  "stem3m_s0+stem3m_s1-vs-fsm_s0+fsm_s1": {
+   "diff": -0.011,
+   "ci95": [
+    -0.03,
+    0.002
+   ]
+  },
+  "realm_s0+realm_s1-vs-fsx_s0+fsx_s1": {
+   "diff": 0.008,
+   "ci95": [
+    -0.012,
+    0.022
+   ]
+  },
+  "realonly_s0+realonly_s1-vs-fsm_s0+fsm_s1": {
+   "diff": -0.027,
+   "ci95": [
+    -0.052,
+    0.005
+   ]
+  }
+ }
+}

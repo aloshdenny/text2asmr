@@ -284,3 +284,19 @@ Creators of the 44 ranked channels gave permission (user-stated, by phone). `scr
 Paired: chapm vs stem3m MixBench -0.023 [-0.031, -0.014] / -0.028 [-0.052, -0.017], ChapterBench -0.027 [-0.047, -0.003] (unseen channels -0.038 [-0.075, +0.007]), gold physical +0.007 [-0.039, +0.051]. chapx vs realm: MixBench -0.001 / -0.005, ChapterBench +0.010 [-0.009, +0.028] (unseen -0.005), gold physical -0.008 [-0.044, +0.016]. chapm vs realonly on ChapterBench (unseen): -0.083 [-0.113, -0.034].
 
 Reading: creator chapters do not help, and adding them to the library stems (chapm) makes the model worse on both MixBench and ChapterBench, even on chapters from the same creators. A chapter title names the headline sound, but a 10 s window inside it often holds other sounds too (a "sticky notes / scribbling" chapter also has paper and tapping), so as single-label stems they teach wrong negatives. When the real windows are present (chapx) the chapters change nothing. The machine-screened real windows (realonly) remain the best source for real audio. Nothing adopted.
+
+## Freesound pull 1 as stems (2026-12-10)
+
+`scripts/acquire_freesound.py` (CC0 / CC-BY only, ids already in our data skipped): 1,972 new clips for tapping, scratching, liquid, microphone touching, fabric rustling. Six ids that are also external-check (FSD50K) or MixBench clips were dropped. `scripts/stem_fs_stems.py` screens with ctrl_mb_s0: voice in the first 10 s (max vocal prob > 0.25) drops 917, the bottom quarter per label by query-label score drops off-topic hits; 786 stems left (fabric 205, tapping 199, scratching 152, mic touching 128, liquid 102). `fsm` = library + Freesound, `fsx` = library + real windows + Freesound; two seeds each. The research server lost power during fsm_s1 (Kernel-Power 41, no driver errors); fsm_s1 and fsx_s1 were retrained from scratch.
+
+| model (mean of 2 seeds) | MixBench multi | MixBench single | ChapterBench | ChapterBench (unseen channels) | gold-2 vocal | gold-2 physical |
+|---|---|---|---|---|---|---|
+| ctrl | 0.249 | 0.167 | 0.371 | 0.448 | 0.698 | 0.425 |
+| stem3m (library) | 0.308 | 0.205 | 0.399 | 0.460 | 0.708 | 0.464 |
+| realm (library + real) | 0.316 | 0.214 | 0.395 | 0.470 | 0.688 | 0.454 |
+| fsm (library + Freesound) | 0.298 | 0.188 | 0.387 | 0.459 | 0.698 | 0.476 |
+| fsx (library + real + Freesound) | 0.314 | 0.211 | 0.404 | 0.474 | 0.696 | 0.472 |
+
+Paired: fsm vs stem3m MixBench -0.010 [-0.019, -0.002] / -0.016 [-0.030, -0.008], ChapterBench -0.011 [-0.030, +0.002], gold physical +0.012 [-0.031, +0.041]. fsx vs realm: every difference within ±0.02 and every interval spans zero (gold physical +0.018 [-0.024, +0.042]).
+
+Reading: seed 0 of fsm was the best single model on all three sets (MixBench 0.325, ChapterBench 0.408, gold physical 0.490), but seed 1 came in at 0.272 / 0.367 / 0.462, so the two-seed mean is no better than library stems alone. Freesound stems for these five classes add nothing measurable. Seed-to-seed spread for fsm (0.05 on MixBench) is the largest seen so far; single-seed results should not be acted on.
