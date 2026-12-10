@@ -1,0 +1,179 @@
+{
+ "labels": [
+  "oral sounds",
+  "tapping",
+  "scratching",
+  "crinkling",
+  "brushing",
+  "liquid",
+  "spraying",
+  "microphone touching",
+  "sticky"
+ ],
+ "chapters_per_label": {
+  "oral sounds": 14,
+  "tapping": 59,
+  "scratching": 18,
+  "crinkling": 12,
+  "brushing": 31,
+  "liquid": 22,
+  "spraying": 26,
+  "microphone touching": 64,
+  "sticky": 10
+ },
+ "n_windows": 1114,
+ "models": {
+  "ctrl_mb_s0": 0.379,
+  "ctrl_mb_s1": 0.363,
+  "stem3m_s0": 0.402,
+  "stem3m_s1": 0.396,
+  "fsm_s0": 0.408,
+  "fsm_s1": 0.367,
+  "fs2m_s0": 0.381,
+  "fs2m_s1": 0.381,
+  "fsallm_s0": 0.39,
+  "fsallm_s1": 0.389
+ },
+ "per_label": {
+  "ctrl_mb_s0": {
+   "oral sounds": 0.56,
+   "tapping": 0.79,
+   "scratching": 0.292,
+   "crinkling": 0.356,
+   "brushing": 0.279,
+   "liquid": 0.362,
+   "spraying": 0.276,
+   "microphone touching": 0.313,
+   "sticky": 0.187
+  },
+  "ctrl_mb_s1": {
+   "oral sounds": 0.475,
+   "tapping": 0.799,
+   "scratching": 0.278,
+   "crinkling": 0.331,
+   "brushing": 0.274,
+   "liquid": 0.397,
+   "spraying": 0.312,
+   "microphone touching": 0.29,
+   "sticky": 0.107
+  },
+  "stem3m_s0": {
+   "oral sounds": 0.395,
+   "tapping": 0.785,
+   "scratching": 0.27,
+   "crinkling": 0.355,
+   "brushing": 0.283,
+   "liquid": 0.393,
+   "spraying": 0.419,
+   "microphone touching": 0.437,
+   "sticky": 0.277
+  },
+  "stem3m_s1": {
+   "oral sounds": 0.427,
+   "tapping": 0.776,
+   "scratching": 0.242,
+   "crinkling": 0.365,
+   "brushing": 0.277,
+   "liquid": 0.426,
+   "spraying": 0.436,
+   "microphone touching": 0.382,
+   "sticky": 0.235
+  },
+  "fsm_s0": {
+   "oral sounds": 0.489,
+   "tapping": 0.778,
+   "scratching": 0.247,
+   "crinkling": 0.346,
+   "brushing": 0.271,
+   "liquid": 0.407,
+   "spraying": 0.523,
+   "microphone touching": 0.404,
+   "sticky": 0.206
+  },
+  "fsm_s1": {
+   "oral sounds": 0.472,
+   "tapping": 0.809,
+   "scratching": 0.216,
+   "crinkling": 0.332,
+   "brushing": 0.299,
+   "liquid": 0.379,
+   "spraying": 0.114,
+   "microphone touching": 0.347,
+   "sticky": 0.333
+  },
+  "fs2m_s0": {
+   "oral sounds": 0.426,
+   "tapping": 0.794,
+   "scratching": 0.243,
+   "crinkling": 0.249,
+   "brushing": 0.278,
+   "liquid": 0.4,
+   "spraying": 0.414,
+   "microphone touching": 0.419,
+   "sticky": 0.206
+  },
+  "fs2m_s1": {
+   "oral sounds": 0.468,
+   "tapping": 0.776,
+   "scratching": 0.267,
+   "crinkling": 0.287,
+   "brushing": 0.236,
+   "liquid": 0.444,
+   "spraying": 0.35,
+   "microphone touching": 0.427,
+   "sticky": 0.171
+  },
+  "fsallm_s0": {
+   "oral sounds": 0.464,
+   "tapping": 0.789,
+   "scratching": 0.207,
+   "crinkling": 0.291,
+   "brushing": 0.266,
+   "liquid": 0.448,
+   "spraying": 0.462,
+   "microphone touching": 0.408,
+   "sticky": 0.175
+  },
+  "fsallm_s1": {
+   "oral sounds": 0.492,
+   "tapping": 0.796,
+   "scratching": 0.253,
+   "crinkling": 0.279,
+   "brushing": 0.272,
+   "liquid": 0.421,
+   "spraying": 0.4,
+   "microphone touching": 0.414,
+   "sticky": 0.172
+  }
+ },
+ "paired": {
+  "ctrl_mb_s0+ctrl_mb_s1-vs-fs2m_s0+fs2m_s1": {
+   "diff": 0.01,
+   "ci95": [
+    -0.016,
+    0.036
+   ]
+  },
+  "ctrl_mb_s0+ctrl_mb_s1-vs-fsallm_s0+fsallm_s1": {
+   "diff": 0.018,
+   "ci95": [
+    -0.012,
+    0.046
+   ]
+  },
+  "stem3m_s0+stem3m_s1-vs-fs2m_s0+fs2m_s1": {
+   "diff": -0.018,
+   "ci95": [
+    -0.034,
+    -0.004
+   ]
+  },
+  "stem3m_s0+stem3m_s1-vs-fsallm_s0+fsallm_s1": {
+   "diff": -0.009,
+   "ci95": [
+    -0.03,
+    0.007
+   ]
+  }
+ }
+}

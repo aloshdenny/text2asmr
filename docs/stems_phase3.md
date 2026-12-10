@@ -300,3 +300,19 @@ Reading: creator chapters do not help, and adding them to the library stems (cha
 Paired: fsm vs stem3m MixBench -0.010 [-0.019, -0.002] / -0.016 [-0.030, -0.008], ChapterBench -0.011 [-0.030, +0.002], gold physical +0.012 [-0.031, +0.041]. fsx vs realm: every difference within ±0.02 and every interval spans zero (gold physical +0.018 [-0.024, +0.042]).
 
 Reading: seed 0 of fsm was the best single model on all three sets (MixBench 0.325, ChapterBench 0.408, gold physical 0.490), but seed 1 came in at 0.272 / 0.367 / 0.462, so the two-seed mean is no better than library stems alone. Freesound stems for these five classes add nothing measurable. Seed-to-seed spread for fsm (0.05 on MixBench) is the largest seen so far; single-seed results should not be acted on.
+
+## Freesound pull 2 (2026-12-10/11)
+
+2,153 more CC0 / CC-BY clips for brushing 600, cutting 600, paper rustling 426, spraying 368, sticky 152, crinkling 7 (4,395 search hits were already in our data, which is why crinkling and sticky are thin). Two ids also in the external check / MixBench dropped. Same screen as pull 1: 1,126 stems (brushing 345, cutting 256, paper 249, spraying 193, sticky 79, crinkling 4). `fs2m` = library + pull 2, `fsallm` = library + pull 1 + pull 2; two seeds each (the two seeds agreed within 0.007 on every set this time).
+
+| model (mean of 2 seeds) | MixBench multi | MixBench single | ChapterBench | ChapterBench (unseen channels) | gold-2 vocal | gold-2 physical |
+|---|---|---|---|---|---|---|
+| ctrl | 0.249 | 0.167 | 0.371 | 0.448 | 0.698 | 0.425 |
+| stem3m (library) | 0.308 | 0.205 | 0.399 | 0.460 | 0.708 | 0.464 |
+| fsm (library + pull 1) | 0.298 | 0.188 | 0.387 | 0.459 | 0.698 | 0.476 |
+| fs2m (library + pull 2) | 0.304 | 0.204 | 0.381 | 0.440 | 0.692 | 0.456 |
+| fsallm (library + both pulls) | 0.306 | 0.207 | 0.390 | 0.448 | 0.691 | 0.491 |
+
+Paired vs stem3m: fs2m MixBench -0.004 / 0.000, ChapterBench -0.018 [-0.034, -0.004], gold physical -0.008; fsallm MixBench -0.002 / +0.002, ChapterBench -0.009 [-0.030, +0.007], gold physical +0.027 [-0.008, +0.057], gold vocal -0.016 [-0.038, +0.008]. Versus ctrl, fsallm is the first arm whose gold-physical interval clears zero: +0.066 [+0.002, +0.120].
+
+Reading: Freesound adds nothing over the library stems on synthetic mixes and slightly hurts on real chapters (pull 2 alone significantly). Both pulls together give the highest gold-physical score of any arm, but the gain over library stems alone is not separable from zero and comes with a small vocal dip. Freesound line closed: more open-licence clips of the same kind are not what limits physical-sound accuracy.
