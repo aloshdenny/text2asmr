@@ -93,6 +93,8 @@ def main():
             for i in range(4):
                 try: api.create_commit(repo_id=a.repo, repo_type="dataset", operations=ops, commit_message=f"youtube: {who} (+{len(ops) // 2} videos)"); break
                 except Exception as ex: log(f"{who}: commit retry {i}: {str(ex)[:100]}"); time.sleep(30 * (i + 1))
+            else:   # never delete files the hub did not take (e.g. storage quota): stop with them on disk
+                log(f"{who}: commit failed 4 times; stopping with {len(ops)} files kept"); raise SystemExit(2)
             for op in ops: Path(op.path_or_fileobj).unlink(missing_ok=True)
             ops = []
         for e in keep:

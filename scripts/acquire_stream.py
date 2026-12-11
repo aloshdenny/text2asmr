@@ -40,6 +40,8 @@ def main():
                 try: api.create_commit(repo_id=repo, repo_type="dataset", operations=ops, commit_message=f"expansion: {up} (+{len(ops)} files)"); break
                 except Exception as e:
                     log(f"{up}: commit retry {i}: {str(e)[:100]}"); time.sleep(30 * (i + 1))
+            else:   # never delete files the hub did not take (e.g. storage quota): stop with them on disk
+                log(f"{up}: commit failed 4 times; stopping with {len(ops)} files kept in {a.work}"); raise SystemExit(2)
             for op in ops:
                 try: os.remove(op.path_or_fileobj)
                 except Exception: pass
