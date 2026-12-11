@@ -61,6 +61,9 @@ MINOR = re.compile(r"\b(teen|teenager|underage|high ?school|middle ?school|schoo
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
+PROXY: list[str] = []
+
+
 def log(m): print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
 
 
@@ -82,13 +85,13 @@ def sg_search(q, pages):
 
 
 def yt_search(q, n):
-    r = subprocess.run(["yt-dlp", "--flat-playlist", "-J", "--no-warnings", f"ytsearch{n}:{q}"], capture_output=True, text=True, timeout=300)
+    r = subprocess.run(["yt-dlp", *PROXY, "--flat-playlist", "-J", "--no-warnings", f"ytsearch{n}:{q}"], capture_output=True, text=True, timeout=300)
     try: return json.loads(r.stdout).get("entries") or []
     except Exception: return []
 
 
 def yt_channel(url):
-    r = subprocess.run(["yt-dlp", "--flat-playlist", "-J", "--no-warnings", "--playlist-end", "30", url.rstrip("/") + "/videos"],
+    r = subprocess.run(["yt-dlp", *PROXY, "--flat-playlist", "-J", "--no-warnings", "--playlist-end", "30", url.rstrip("/") + "/videos"],
                        capture_output=True, text=True, timeout=300)
     try: return json.loads(r.stdout)
     except Exception: return {}
@@ -101,7 +104,12 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--out-dir", type=Path, required=True); ap.add_argument("--existing", type=Path, required=True)
     ap.add_argument("--sg-pages", type=int, default=6); ap.add_argument("--yt-n", type=int, default=40); ap.add_argument("--min-hits", type=int, default=2)
     ap.add_argument("--yt-channels", type=int, default=200, help="channel pages fetched for subscriber counts and contact emails")
+    ap.add_argument("--queries", type=Path, help='json {"SG": {group: [words]}, "YT": {group: [searches]}} replacing the built-in accent queries')
+    ap.add_argument("--proxy", help="yt-dlp proxy, e.g. socks5://127.0.0.1:1080")
     a = ap.parse_args(); a.out_dir.mkdir(parents=True, exist_ok=True)
+    global SG, YT
+    if a.queries: qd = json.load(open(a.queries)); SG, YT = qd.get("SG", {}), qd.get("YT", {})
+    if a.proxy: PROXY[:] = ["--proxy", a.proxy]
     existing = {l.strip().lower() for l in open(a.existing) if l.strip()}
     posts = defaultdict(dict)      # (source, creator) -> post id -> post
     for group, words in SG.items():
