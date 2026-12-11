@@ -770,6 +770,7 @@ def main() -> int:
                     help="render each phrase on its own and join with exact pauses (split_phrases); use with a pause-bounded adapter")
     ap.add_argument("--no-breath-cues", action="store_true", help="don't hold inhale/hold/exhale pauses after breathing cues")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--ref-prompt", action="store_true", help="prompt every chunk with the reference's speech tokens instead of the previous chunk: keeps the reference accent (chained prompts drift to the training voices)")
     ap.add_argument("--candidates", type=int, default=3, help="generate N takes per chunk, keep the one closest to the script")
     ap.add_argument("--max-candidates", type=int, default=6, help="keep trying up to this many while the best take has >= 2 word errors")
     ap.add_argument("--no-align-trim", action="store_true", help="skip word-aligned trimming of chunk edges")
@@ -888,7 +889,7 @@ def render(model, a, pauses: dict) -> None:
         tail16 = librosa.resample(history, orig_sr=sr, target_sr=16000)
         with torch.inference_mode():
             pt, pl = model.s3gen.tokenizer.forward([tail16])
-        if int(pl[0]) >= PROMPT_TOKENS:
+        if not a.ref_prompt and int(pl[0]) >= PROMPT_TOKENS:   # --ref-prompt: every chunk keeps the reference prompt
             prompt = pt[:, :int(pl[0])][:, -PROMPT_TOKENS:].long().to(model.device)
     (takes_dir / "takes.json").write_text(json.dumps(meta, indent=1))
     finish(assemble(pieces, chunks, sr, a, pauses, wants), sr, a, model.watermarker, 1.0 if wants else None)
