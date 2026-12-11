@@ -111,6 +111,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--list", type=Path); ap.add_argument("--files", nargs="*")
     ap.add_argument("--out", type=Path, required=True); ap.add_argument("--shard", default="0/1"); ap.add_argument("--thr", type=float, default=0.15)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu"); ap.add_argument("--prefetch", type=int, default=6)
+    ap.add_argument("--fetchers", type=int, default=1, help="parallel download threads (a single HF stream is ~3 MB/s)")
     ap.add_argument("--tmp", type=Path, default=Path(tempfile.gettempdir()) / "vocal_map_dl")
     a = ap.parse_args(); a.out.mkdir(parents=True, exist_ok=True); a.tmp.mkdir(parents=True, exist_ok=True)
     k, ns = map(int, a.shard.split("/")); outp = a.out / f"vocal_map.{k}of{ns}.jsonl"
@@ -125,9 +126,9 @@ def main():
     log(f"shard {a.shard}: {len(items)} recordings to map ({len(done)} done)")
     m = Mapper(a.device, a.thr); q: queue.Queue = queue.Queue(a.prefetch)
 
-    def fetch():
+    def fetch(mine):
         from huggingface_hub import hf_hub_download
-        for repo, path in items:
+        for repo, path in mine:
             try:
                 if repo == "local": q.put((repo, path, decode(path), None)); continue
                 for i in range(5):
@@ -138,10 +139,13 @@ def main():
                 y = decode(f); os.remove(f); q.put((repo, path, y, None))
             except Exception as e: q.put((repo, path, None, f"{type(e).__name__}: {str(e)[:120]}"))
         q.put(None)
-    threads = [threading.Thread(target=fetch, daemon=True)]; threads[0].start()
-    n, t0, aud = 0, time.time(), 0.0
+    nf = max(1, a.fetchers)
+    for j in range(nf): threading.Thread(target=fetch, args=(items[j::nf],), daemon=True).start()
+    n, t0, aud, live = 0, time.time(), 0.0, nf
     with open(outp, "a") as fo:
-        while (it := q.get()) is not None:
+        while live:
+            it = q.get()
+            if it is None: live -= 1; continue
             repo, path, y, err = it
             row = {"repo": repo, "path": path}
             if err or y is None or len(y) < SR: row["error"] = err or "empty"
