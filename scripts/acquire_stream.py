@@ -25,7 +25,7 @@ def main():
     session = dl.make_session()
     for p in plan:
         up, repo = p["uploader"], p["repo"]
-        if up in done_creators or up.lower() in existing[repo]: continue
+        if up in done_creators or up.lower() in existing.get(repo, set()): continue
         if run_gb >= a.max_gb: log("byte budget reached"); break
         try:
             html = dl.get_profile(session, up); pages = dl.extract_audio_pages(html, up)[: max(p["take_files"], a.cap_files)]
