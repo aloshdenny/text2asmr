@@ -25,6 +25,30 @@ PROMPT_TOKENS = 96
 WPS = 2.6
 EVENT_S = 1.5
 TAG = re.compile(r"\[([a-z ]+?)(?: ([\d.]+)s)?\]")
+# Chatterbox-Turbo's own tags (its tokenizer's added tokens); anything else in brackets would be read out as words
+TURBO_TAGS = {"laugh", "chuckle", "sigh", "gasp", "groan", "crying", "sniff", "cough", "clear throat", "shush", "whispering",
+              "happy", "angry", "fear", "surprised", "sarcastic", "dramatic", "narration", "advertisement"}
+# our script tags -> the nearest Turbo tag; None = not for the model (breaths are spliced from real recordings)
+TURBO_ALIAS = {"giggle": "chuckle", "giggles": "chuckle", "giggling": "chuckle", "laughs": "laugh", "laughing": "laugh",
+               "chuckles": "chuckle", "chuckling": "chuckle", "sighs": "sigh", "sighing": "sigh", "gasps": "gasp", "gasping": "gasp",
+               "groans": "groan", "groaning": "groan", "moaning": "groan", "moan": "groan", "moans": "groan", "cry": "crying",
+               "sobbing": "crying", "sobs": "crying", "sniffs": "sniff", "sniffle": "sniff", "sniffles": "sniff", "coughs": "cough",
+               "throat clear": "clear throat", "clears throat": "clear throat", "whisper": "whispering", "whispers": "whispering",
+               "breathing": None, "breath": None, "breathes": None, "inhale": None, "inhales": None, "exhale": None, "exhales": None,
+               "oral sounds": None}
+
+
+def turbo_text(text: str) -> str:
+    """Script phrase -> the text Turbo sees: its own tags kept, ours mapped to the nearest one, the rest dropped (logged)."""
+    def sub(m):
+        k = m.group(1).strip().lower()
+        if k == "pause": return " "
+        if k in TURBO_TAGS: return f"[{k}]"
+        if k in TURBO_ALIAS: return f"[{TURBO_ALIAS[k]}]" if TURBO_ALIAS[k] else " "
+        log(f"tag [{k}] has no Turbo equivalent: dropped from the model's text"); return " "
+    return " ".join(TAG.sub(sub, text).split())
+
+
 MOAN = re.compile(r"\[moaning\]|\b(m{2,}|mm+h?m*|o+h+|a+h+)\b", re.I)
 
 
@@ -700,7 +724,12 @@ def end_pause(text: str, sentence_pause: float, ellipsis_pause: float, breath_cu
     return g["min"] if g else 0.0
 
 
-def load(device: str, adapter: str | None, flow: str | None = None):
+def load(device: str, adapter: str | None, flow: str | None = None, kind: str = "base"):
+    if kind == "turbo":                                  # Chatterbox-Turbo (MIT): native [laugh] [chuckle] [sigh] ... tags
+        from chatterbox.tts_turbo import ChatterboxTurboTTS
+        if adapter or flow: log("--model turbo: the base-model adapter / flow weights don't apply and are not loaded")
+        model = ChatterboxTurboTTS.from_pretrained(device); model.t3.eval(); model.kind = "turbo"
+        return model
     from chatterbox.tts import ChatterboxTTS
     if device == "mps":                                  # chatterbox checkpoints are saved on cuda; map them
         _load = torch.load
@@ -720,7 +749,7 @@ def load(device: str, adapter: str | None, flow: str | None = None):
         path = Path(flow) if Path(flow).exists() else Path(hf_hub_download(flow, "s3gen_flow/flow.safetensors"))
         model.s3gen.flow.load_state_dict(load_file(str(path), device=str(model.device)))
         log(f"S3Gen flow loaded from {flow}")
-    model.t3.eval()
+    model.t3.eval(); model.kind = "base"
     return model
 
 
@@ -733,6 +762,8 @@ def main() -> int:
     ap.add_argument("--out", help="output wav (not with --batch)")
     ap.add_argument("--batch", type=Path, default=None,
                     help="jsonl of {ref, script, out}: render each with one loaded model (rows whose out exists are skipped)")
+    ap.add_argument("--model", choices=["turbo", "base"], default="turbo",
+                    help="turbo = Chatterbox-Turbo with its own tags (chosen by ear 2026-12-11); base = Chatterbox + --adapter")
     ap.add_argument("--adapter", default="aoxo/text2asmr-t3-v2", help="HF repo or local dir; '' for the base model")
     ap.add_argument("--flow", default="", help="S3Gen flow weights: a flow.safetensors, or an HF repo holding s3gen_flow/flow.safetensors "
                                                "(T2A v2: aoxo/text2asmr-t2a-v2); '' keeps Chatterbox's own")
@@ -792,7 +823,7 @@ def main() -> int:
         finish(assemble(pieces, chunks, sr, a, pauses, meta.get("wants")), sr, a, perth.PerthImplicitWatermarker(), 1.0 if meta.get("wants") else None)
         return 0
     if a.batch:                                              # many scripts, one model load
-        model = load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None)
+        model = load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None, a.model)
         # default_breaths fills these per reference: reset them each row, or every voice gets the first one's set
         per_ref = {k: getattr(a, k) for k in ("breaths", "cue_breaths", "breath_s", "cue_fade", "tag_breath")}
         for line in open(a.batch, encoding="utf-8"):
@@ -806,7 +837,7 @@ def main() -> int:
         log("BATCH_DONE")
         return 0
     if not (a.ref and a.script and a.out): ap.error("--ref, --script and --out are required unless --restitch or --batch is given")
-    render(load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None), a, pauses)
+    render(load(a.device, None if a.adapter in ("", "none") else a.adapter, a.flow or None, a.model), a, pauses)
     return 0
 
 
@@ -817,22 +848,32 @@ def render(model, a, pauses: dict) -> None:
     import torch.nn.functional as F
     from chatterbox.tts import punc_norm, drop_invalid_tokens
     from chatterbox.models.t3.modules.cond_enc import T3Cond
+    if getattr(a, "model", "base") == "turbo": from chatterbox import tts_turbo as TT
 
     script = Path(a.script).read_text() if Path(a.script).exists() else a.script
+    script = re.sub(r"\[(?:inhales?|exhales?|breath|breathes)\]", "[breathing]", script)
+    turbo = getattr(a, "model", "base") == "turbo"
     phrases = split_phrases(script, a.event_pause, **pauses) if a.phrases else None
     chunks = [p[0] for p in phrases] if phrases else plan(script, a.max_chunk_s)
     wants = [p[1] for p in phrases] if phrases else None
     log(f"{len(chunks)} chunks, predicted {sum(predicted_s(c) for c in chunks):.0f} s")
     takes_dir = Path(str(Path(a.out).with_suffix("")) + ".takes"); takes_dir.mkdir(parents=True, exist_ok=True)
     ref = a.ref if a.no_clean_ref else clean_reference(a.ref, takes_dir / "ref_clean.wav")
-    ref = end_on_pause(ref, takes_dir / "ref_end.wav")
-    model.prepare_conditionals(ref, exaggeration=a.exaggeration)
+    ref_trim = end_on_pause(ref, takes_dir / "ref_end.wav")
+    if turbo:
+        import soundfile as _sf
+        ref = ref_trim if _sf.info(ref_trim).duration > 5.2 else ref     # Turbo refuses a prompt of 5 s or less
+        model.prepare_conditionals(ref)
+        if "--temperature" not in sys.argv: a.temperature = 0.8                  # Turbo's own default; 0.65 was tuned for base
+    else:
+        ref = ref_trim
+        model.prepare_conditionals(ref, exaggeration=a.exaggeration)
     base = model.conds.t3
-    prompt = base.cond_prompt_speech_tokens[:, -PROMPT_TOKENS:]          # same prompt length as training
+    prompt = base.cond_prompt_speech_tokens[:, -PROMPT_TOKENS:] if not turbo else None          # same prompt length as training
     hp = model.t3.hp
     pieces, sr = [], model.sr
     # every chosen take is kept raw, so a take worth keeping survives later changes to the post-processing
-    meta = {"script": script, "ref": a.ref, "clean_ref": not a.no_clean_ref, "adapter": a.adapter, "seed": a.seed, "wants": wants, "chunks": []}
+    meta = {"script": script, "ref": a.ref, "clean_ref": not a.no_clean_ref, "model": a.model, "adapter": None if turbo else a.adapter, "seed": a.seed, "wants": wants, "chunks": []}
     history = np.zeros(0, np.float32)
     TAIL = ["Okay", "then."]                                  # look-ahead for the final chunk; always cut off
     for i, text in enumerate(chunks):
@@ -845,11 +886,14 @@ def render(model, a, pauses: dict) -> None:
         moan = bool(MOAN.search(text))                    # calm narration settings flatten moans into a monotone
         exag = a.moan_exaggeration if moan and a.moan_exaggeration is not None else a.exaggeration
         temp = a.moan_temperature if moan and a.moan_temperature is not None else a.temperature
-        tt = model.tokenizer.text_to_tokens(punc_norm(gen_text)).to(model.device)
-        if a.cfg > 0: tt = torch.cat([tt, tt], dim=0)
-        tt = F.pad(F.pad(tt, (1, 0), value=hp.start_text_token), (0, 1), value=hp.stop_text_token)
-        cond = T3Cond(speaker_emb=base.speaker_emb, cond_prompt_speech_tokens=prompt,
-                      emotion_adv=exag * torch.ones(1, 1, 1)).to(device=model.device)
+        if turbo:
+            tt = model.tokenizer(punc_norm(turbo_text(gen_text)), return_tensors="pt", padding=True, truncation=True).input_ids.to(model.device)
+        else:
+            tt = model.tokenizer.text_to_tokens(punc_norm(gen_text)).to(model.device)
+            if a.cfg > 0: tt = torch.cat([tt, tt], dim=0)
+            tt = F.pad(F.pad(tt, (1, 0), value=hp.start_text_token), (0, 1), value=hp.stop_text_token)
+        cond = None if turbo else T3Cond(speaker_emb=base.speaker_emb, cond_prompt_speech_tokens=prompt,
+                                         emotion_adv=exag * torch.ones(1, 1, 1)).to(device=model.device)
         # best of N: the model sometimes repeats or inserts words ("Mmm, good. Good."); each candidate is
         # transcribed and the one closest to the script wins (ties keep the earliest, so candidate 0 -- the
         # plain --seed render -- stands unless another is strictly better)
@@ -857,10 +901,17 @@ def render(model, a, pauses: dict) -> None:
         for j in range(max(1, a.candidates, a.max_candidates)):
             if j: torch.manual_seed(a.seed + 7919 * j + 104729 * i)   # take 0 continues the --seed stream exactly
             with torch.inference_mode():
-                st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=cap, temperature=temp,
-                                        cfg_weight=a.cfg, repetition_penalty=a.rep_penalty, min_p=0.05, top_p=1.0)[0]
-                st = drop_invalid_tokens(st); st = st[st < 6561].to(model.device)
-                raw, _ = model.s3gen.inference(speech_tokens=st, ref_dict=model.conds.gen)
+                if turbo:                                 # reference prompt on every phrase: Turbo's conds are the reference's
+                    st = model.t3.inference_turbo(t3_cond=model.conds.t3, text_tokens=tt, temperature=temp, top_k=1000, top_p=0.95,
+                                                  repetition_penalty=a.rep_penalty, max_gen_len=cap)
+                    st = st[st < 6561].to(model.device)
+                    st = torch.cat([st, torch.tensor([TT.S3GEN_SIL] * 3, device=model.device).long()])
+                    raw, _ = model.s3gen.inference(speech_tokens=st, ref_dict=model.conds.gen, n_cfm_timesteps=2)
+                else:
+                    st = model.t3.inference(t3_cond=cond, text_tokens=tt, max_new_tokens=cap, temperature=temp,
+                                            cfg_weight=a.cfg, repetition_penalty=a.rep_penalty, min_p=0.05, top_p=1.0)[0]
+                    st = drop_invalid_tokens(st); st = st[st < 6561].to(model.device)
+                    raw, _ = model.s3gen.inference(speech_tokens=st, ref_dict=model.conds.gen)
             raw = raw.squeeze(0).detach().cpu().numpy()
             wav, note, lead, new_trail, edits = raw, "untrimmed", 0.0, 0.0, []
             if not a.no_align_trim:
@@ -889,7 +940,7 @@ def render(model, a, pauses: dict) -> None:
         tail16 = librosa.resample(history, orig_sr=sr, target_sr=16000)
         with torch.inference_mode():
             pt, pl = model.s3gen.tokenizer.forward([tail16])
-        if not a.ref_prompt and int(pl[0]) >= PROMPT_TOKENS:   # --ref-prompt: every chunk keeps the reference prompt
+        if not turbo and not a.ref_prompt and int(pl[0]) >= PROMPT_TOKENS:   # --ref-prompt: every chunk keeps the reference prompt
             prompt = pt[:, :int(pl[0])][:, -PROMPT_TOKENS:].long().to(model.device)
     (takes_dir / "takes.json").write_text(json.dumps(meta, indent=1))
     finish(assemble(pieces, chunks, sr, a, pauses, wants), sr, a, model.watermarker, 1.0 if wants else None)

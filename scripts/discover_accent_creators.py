@@ -112,13 +112,17 @@ def main():
     if a.proxy: PROXY[:] = ["--proxy", a.proxy]
     existing = {l.strip().lower() for l in open(a.existing) if l.strip()}
     posts = defaultdict(dict)      # (source, creator) -> post id -> post
-    for group, words in SG.items():
+    cache = a.out_dir / "search_posts.json"   # searches take an hour: a crash after them must not lose them
+    if cache.exists():
+        for k, v in json.load(open(cache)).items(): posts[tuple(k.split("\t", 1))] = v
+        log(f"loaded {len(posts)} creators' posts from {cache.name}; skipping searches")
+    for group, words in (SG.items() if not cache.exists() else []):
         for w in words:
             n = 0
             for it in sg_search(w, a.sg_pages):
                 if it.get("uploader"): posts[("soundgasm", it["uploader"])][it["id"]] = {**it, "_q": group, "_w": w}; n += 1
             log(f"soundgasm {group:28s} {w!r:22s} +{n}")
-    for group, qs in YT.items():
+    for group, qs in (YT.items() if not cache.exists() else []):
         for q in qs:
             es = yt_search(q, a.yt_n)
             for e in es:
@@ -126,6 +130,7 @@ def main():
                 if ch: posts[("youtube", ch)][e.get("id")] = {"title": e.get("title") or "", "duration": e.get("duration") or 0, "url": e.get("url"),
                                                           "channel_url": e.get("channel_url"), "views": e.get("view_count"), "_q": group, "_w": q}
             log(f"youtube   {group:28s} {q!r:40s} +{len(es)}")
+    if not cache.exists(): json.dump({f"{s}\t{w}": v for (s, w), v in posts.items()}, open(cache, "w"), ensure_ascii=False)
     rows = []
     for (src, who), ps in posts.items():
         titles = [p.get("title", "") + " " + " ".join(p.get("tags") or []) for p in ps.values()]
@@ -151,7 +156,7 @@ def main():
     yt = sorted([r for r in rows if r["source"] == "youtube"], key=lambda r: (-r["matching_posts"], -r["minutes_seen"]))[: a.yt_channels]
     for i, r in enumerate(yt):
         if not r["url"]: continue
-        d = yt_channel(r["url"])
+        d = yt_channel(r["url"]) or {}
         r["subscribers"] = d.get("channel_follower_count")
         em = EMAIL.findall(d.get("description") or "")
         r["contact_hint"] = ", ".join(sorted(set(em))) or "YouTube About page (business email behind captcha)"
