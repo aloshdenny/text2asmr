@@ -52,6 +52,9 @@ def main():
     ap.add_argument("--repo", default="aoxo/t2a-accents"); ap.add_argument("--hours-per-channel", type=float, default=30.0)
     ap.add_argument("--list", type=int, default=600); ap.add_argument("--min-free-gb", type=float, default=8.0); ap.add_argument("--batch-files", type=int, default=8)
     ap.add_argument("--shard", default="0/1"); ap.add_argument("--proxy", default=None); ap.add_argument("--sleep", type=float, default=8.0)
+    ap.add_argument("--consent", default="creator greenlight (user-stated 2026-12-11)")
+    ap.add_argument("--all-videos", action="store_true", help="keep no-talking videos too (expressive creators: growls, screams, laughs)")
+    ap.add_argument("--min-dur", type=float, default=120.0)
     a = ap.parse_args(); a.work.mkdir(parents=True, exist_ok=True); api = HfApi()
     k, n_shards = map(int, a.shard.split("/")); ledger = a.work / f"acquired_yt_v2_{k}of{n_shards}.jsonl"
     done = {json.loads(l)["creator"] for l in open(ledger)} if ledger.exists() else set()
@@ -77,9 +80,10 @@ def main():
         for e in es:
             t = e.get("title") or ""
             if blocked_title(t): skipped += 1; continue
-            if NO_TALK.search(t) or not (120 <= e["duration"] <= 10800): continue
+            if (NO_TALK.search(t) and not a.all_videos) or not (a.min_dur <= e["duration"] <= 10800): continue
             keep.append(e)
-        keep.sort(key=lambda e: -(e.get("view_count") or 0))         # the creator's best-known talking videos first
+        pref = re.compile(p["prefer"], re.I) if p.get("prefer") else None   # titles naming the creator's sound first, then views
+        keep.sort(key=lambda e: (not (pref and pref.search(e.get("title") or "")), -(e.get("view_count") or 0)))         # the creator's best-known talking videos first
         secs = sum(e["duration"] for e in keep if e["id"] in have)
         cdir = a.work / safe(who); cdir.mkdir(exist_ok=True); ops, n, gb, fails = [], 0, 0.0, 0
 
@@ -108,7 +112,7 @@ def main():
             f = got[0]; side = cdir / f"{e['id']}.json"
             side.write_text(json.dumps({"id": e["id"], "title": e.get("title"), "channel": who, "url": f"https://www.youtube.com/watch?v={e['id']}",
                                         "voice": p.get("voice"), "duration": e["duration"], "views": e.get("view_count"),
-                                        "consent": "creator greenlight (user-stated 2026-12-11)"}, ensure_ascii=False))
+                                        "consent": a.consent}, ensure_ascii=False))
             ops += [CommitOperationAdd(path_in_repo=base + f.name, path_or_fileobj=str(f)), CommitOperationAdd(path_in_repo=base + side.name, path_or_fileobj=str(side))]
             secs += e["duration"]; n += 1; gb += f.stat().st_size / 1e9
             if len(ops) >= 2 * a.batch_files: flush()
