@@ -44,7 +44,8 @@ def list_uploads(url: str, n: int, proxy) -> list[dict]:
     r = ytdlp(["--flat-playlist", "-J", "--playlist-end", str(n), url.rstrip("/") + "/videos"], proxy, 900)
     if BOT.search(r.stderr): raise Blocked(r.stderr.strip()[-150:])
     try: return json.loads(r.stdout).get("entries") or []
-    except Exception: return []
+    except Exception:   # no JSON at all = network/proxy failure, not an empty channel: wait and retry, never mark it done
+        raise Blocked("listing failed: " + (r.stderr.strip()[-120:] or f"exit {r.returncode}"))
 
 
 def main():
