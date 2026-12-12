@@ -73,6 +73,7 @@ class Det(nn.Module):
         with torch.no_grad():                                   # start each class from its AudioSet rows = the stock detector
             for c, names in AS_MAP.items():
                 idx = [list(labels).index(n) for n in names if n in labels]
+                if not idx: print("no AudioSet row for", c, "- starts untrained"); continue
                 self.head.weight[CI[c]] = m.fc_audioset.weight[idx].mean(0); self.head.bias[CI[c]] = m.fc_audioset.bias[idx].max()
 
     def forward(self, wav):
@@ -100,7 +101,7 @@ def evaluate(model, rows, dev, bs=8):
     for i in range(0, len(rows), bs):
         b = [ds[j] for j in range(i, min(i + bs, len(rows)))]
         x = torch.stack([t[0] for t in b]).to(dev)
-        with torch.autocast("cuda", dtype=torch.float16): seg, emo = model(x)
+        with torch.autocast("cuda", dtype=torch.bfloat16): seg, emo = model(x)
         P.append(clip_prob(seg.float()).cpu()); T.append(torch.stack([t[1] for t in b])); M.append(torch.stack([t[2] for t in b]))
         E += [t[3] for t in b]; EP.append(emo.float().argmax(1).cpu())
     P, T, M = torch.cat(P).numpy(), torch.cat(T).numpy(), torch.cat(M).numpy(); EP = torch.cat(EP).numpy(); E = np.array(E)
@@ -141,12 +142,12 @@ def main():
     opt = torch.optim.AdamW([{"params": model.m.parameters(), "lr": a.lr}, {"params": heads, "lr": a.lr * 10}], weight_decay=1e-4)
     steps = a.epochs * (a.epoch_size // a.bs)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=[a.lr, a.lr * 10], total_steps=steps, pct_start=0.1)
-    scaler = torch.amp.GradScaler(); best = base["_mean_ap"]; step = 0
+    scaler = torch.amp.GradScaler(enabled=False); best = base["_mean_ap"]; step = 0
     for ep in range(1, a.epochs + 1):
         t0, tot = time.time(), 0.0
         for x, tgt, msk, emo in dl:
             x, tgt, msk, emo = x.to(dev), tgt.to(dev), msk.to(dev), emo.to(dev)
-            with torch.autocast("cuda", dtype=torch.float16): seg, el = model(x)
+            with torch.autocast("cuda", dtype=torch.bfloat16): seg, el = model(x)
             p = clip_prob(seg.float()).clamp(1e-6, 1 - 1e-6)
             bce = (F.binary_cross_entropy(p, tgt, reduction="none") * msk).sum() / msk.sum().clamp(min=1)
             e = emo >= 0

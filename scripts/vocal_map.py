@@ -47,12 +47,17 @@ def segments(on: np.ndarray, fps: int, gap=0.3, min_len=0.15):
 
 
 class Mapper:
-    def __init__(self, device, thr):
+    def __init__(self, device, thr, det_ckpt=None, det_thr=0.5):
         from panns_inference import SoundEventDetection, labels
         self.sed = SoundEventDetection(checkpoint_path=None, device=device)
         self.labels = list(labels); self.thr = thr; self.device = device
         self.cls = [(c, self.labels.index(c)) for c in VOCAL if c in self.labels]
         import torchcrepe; self.crepe = torchcrepe
+        self.det = None
+        if det_ckpt:                       # nonverbal detector fine-tuned for ASMR (nvdet_train.py): its events replace AudioSet's
+            sys.path.insert(0, str(Path(__file__).parent)); from nvdet_train import Det, CLASSES
+            ck = torch.load(det_ckpt, map_location="cpu"); self.det = Det(os.path.expanduser("~/panns_data/Cnn14_DecisionLevelMax.pth"))
+            self.det.load_state_dict(ck["head"]); self.det.to(device).eval(); self.det_cls = ck["classes"]; self.det_thr = det_thr
 
     def run(self, y: np.ndarray) -> dict:
         chunk = SR * 600; frames = []
@@ -64,8 +69,24 @@ class Mapper:
         if not frames: return {"dur": len(y) / SR, "events": []}
         fw = np.concatenate(frames); fps = 100
         events = []
+        if self.det is not None:
+            nv = []
+            with torch.no_grad():
+                for i in range(0, len(y), SR * 60):
+                    seg = y[i: i + SR * 60]
+                    if len(seg) < SR // 2: break
+                    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.device == "cuda"):
+                        lg, _ = self.det(torch.from_numpy(np.ascontiguousarray(seg))[None].to(self.device))
+                    nv.append(np.repeat(torch.sigmoid(lg.float())[0].cpu().numpy(), 32, axis=0)[: len(seg) // (SR // 100)])
+            nv = np.concatenate(nv) if nv else np.zeros((0, len(self.det_cls)))
+            if len(nv) < len(fw): nv = np.pad(nv, ((0, len(fw) - len(nv)), (0, 0)))
+            nv = nv[: len(fw)]
+            for k, c in enumerate(self.det_cls):
+                for a0, b0 in segments(nv[:, k] >= self.det_thr, fps, gap=0.35):
+                    events.append({"cls": c, "start": round(a0 / fps, 2), "end": round(b0 / fps, 2), "peak": round(float(nv[a0:b0, k].max()), 3),
+                                   "mean": round(float(nv[a0:b0, k].mean()), 3)})
         for c, j in self.cls:
-            if c == "Speech": continue
+            if c == "Speech" or self.det is not None: continue
             for a, b in segments(fw[:, j] >= self.thr, fps):
                 events.append({"cls": c, "start": round(a / fps, 2), "end": round(b / fps, 2), "peak": round(float(fw[a:b, j].max()), 3),
                                "mean": round(float(fw[a:b, j].mean()), 3)})
@@ -75,8 +96,13 @@ class Mapper:
         if T:
             sec = fw[: T * fps].reshape(T, fps, -1).max(1)
             grid = {}                                                # sparse: [second, score 0-255] where score >= 0.05
+            if self.det is not None:
+                nsec = nv[: T * fps].reshape(T, fps, -1).max(1)
+                for k, c in enumerate(self.det_cls):
+                    s_ = np.flatnonzero(nsec[:, k] >= 0.1)
+                    if len(s_): grid["nv:" + c] = [[int(i), int(round(nsec[i, k] * 255))] for i in s_]
             for c, j in self.cls:
-                if c in ("Speech", "Whispering"): continue
+                if c in ("Speech", "Whispering") or self.det is not None: continue
                 s = np.flatnonzero(sec[:, j] >= 0.05)
                 if len(s): grid[c] = [[int(i), int(round(sec[i, j] * 255))] for i in s]
         else: grid = {}
@@ -112,6 +138,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True); ap.add_argument("--shard", default="0/1"); ap.add_argument("--thr", type=float, default=0.15)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu"); ap.add_argument("--prefetch", type=int, default=6)
     ap.add_argument("--fetchers", type=int, default=1, help="parallel download threads (a single HF stream is ~3 MB/s)")
+    ap.add_argument("--det", help="nvdet best.pt: use the fine-tuned nonverbal detector for events"); ap.add_argument("--det-thr", type=float, default=0.5)
     ap.add_argument("--tmp", type=Path, default=Path(tempfile.gettempdir()) / "vocal_map_dl")
     a = ap.parse_args(); a.out.mkdir(parents=True, exist_ok=True); a.tmp.mkdir(parents=True, exist_ok=True)
     k, ns = map(int, a.shard.split("/")); outp = a.out / f"vocal_map.{k}of{ns}.jsonl"
@@ -124,7 +151,7 @@ def main():
     else: items = [tuple(l.rstrip("\n").split("\t")[:2]) for i, l in enumerate(open(a.list)) if i % ns == k and l.strip()]
     items = [it for it in items if it not in done]
     log(f"shard {a.shard}: {len(items)} recordings to map ({len(done)} done)")
-    m = Mapper(a.device, a.thr); q: queue.Queue = queue.Queue(a.prefetch)
+    m = Mapper(a.device, a.thr, a.det, a.det_thr); q: queue.Queue = queue.Queue(a.prefetch)
 
     def fetch(mine):
         from huggingface_hub import hf_hub_download
