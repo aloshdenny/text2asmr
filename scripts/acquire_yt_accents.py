@@ -120,6 +120,7 @@ def main():
             secs += e["duration"]; n += 1; gb += f.stat().st_size / 1e9
             if len(ops) >= 2 * a.batch_files: flush()
         flush(); shutil.rmtree(cdir, ignore_errors=True)
+        if n == 0 and not have: log(f"{who}: nothing listed or downloaded; not marking done"); continue   # empty list = blocked, retry next run
         with open(ledger, "a") as fh: fh.write(json.dumps({"creator": who, "voice": p.get("voice"), "new_videos": n, "had": len(have), "hours_total": round(secs / 3600, 2),
                                                            "gb_new": round(gb, 3), "talking_videos_listed": len(keep), "fails": fails,
                                                            "skipped_by_filter": skipped, "ts": time.strftime("%F %T")}, ensure_ascii=False) + "\n")
