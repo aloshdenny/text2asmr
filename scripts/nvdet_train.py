@@ -15,11 +15,12 @@ import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
 
 CLASSES = ["laugh", "giggle", "chuckle", "scream", "shout", "crying", "sigh", "gasp", "breath", "cough", "sneeze", "burp",
-           "throat", "sniff", "lipsmack", "whisper"]
+           "throat", "sniff", "lipsmack", "whisper", "moan"]
 AS_MAP = {"laugh": ["Laughter", "Belly laugh"], "giggle": ["Giggle", "Snicker"], "chuckle": ["Chuckle, chortle"],
           "scream": ["Screaming"], "shout": ["Shout", "Yell", "Bellow"], "crying": ["Crying, sobbing", "Whimper"], "sigh": ["Sigh"],
           "gasp": ["Gasp"], "breath": ["Breathing", "Pant"], "cough": ["Cough"], "sneeze": ["Sneeze"], "burp": ["Burping, eructation"],
-          "throat": ["Throat clearing"], "sniff": ["Sniff"], "lipsmack": ["Lip smacking"], "whisper": ["Whispering"]}
+          "throat": ["Throat clearing"], "sniff": ["Sniff"], "lipsmack": ["Lip smacking"], "whisper": ["Whispering"],
+          "moan": ["Wail, moan", "Groan"]}
 SR, CROP, NE = 32000, 5 * 32000, 30
 C = len(CLASSES); CI = {c: i for i, c in enumerate(CLASSES)}
 
@@ -131,7 +132,7 @@ def main():
     freq = {c: sum(1 for r in tr if c in r["pos"]) for c in CLASSES}
     def w(r):                                                    # rare classes up, every source still seen
         if r["pos"]: return max(1 / math.sqrt(max(freq[c], 1)) for c in r["pos"]) * 30
-        return {"asmr": 1.0, "disfluency": 0.6, "emogator": 0.15, "fsd50k": 0.5, "coswara": 0.3}.get(r["source"], 0.5)
+        return {"asmr": 1.0, "asmr_pseudo": 1.5, "disfluency": 0.6, "emogator": 0.15, "fsd50k": 0.5, "coswara": 0.3}.get(r["source"], 0.5)
     sampler = WeightedRandomSampler([w(r) for r in tr], a.epoch_size, replacement=True)
     dl = DataLoader(DS(tr, bg, True), batch_size=a.bs, sampler=sampler, num_workers=a.workers, drop_last=True, persistent_workers=True)
     model = Det(a.ckpt).to(dev)
