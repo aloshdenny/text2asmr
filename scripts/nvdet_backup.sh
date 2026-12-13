@@ -12,7 +12,9 @@ while true; do
   if [ -f $M/work/stages/shards ] && [ ! -f $M/cache/.uploaded ]; then
     rsync -a --partial --timeout=300 -e "ssh -o BatchMode=yes" $BOX:$R/cache_shards/ $M/cache/ 2>>$M/backup.err && touch $M/cache/.pulled
   fi
-  python3 - <<'PY' 2>>$M/backup.err
+  # write token from the macOS Keychain only (never sent to the box); falls back to the Mac's default HF login
+  T=$(security find-generic-password -s hf-t2a-nvdet-write -w 2>/dev/null || true)
+  HF_TOKEN=${T:-$(cat ~/.cache/huggingface/token)} python3 - <<'PY' 2>>$M/backup.err
 import os, pathlib
 from huggingface_hub import HfApi
 api = HfApi(); R = "aoxo/t2a-nvdet"; M = pathlib.Path(os.path.expanduser("~/t2a_local/nvdet_mirror"))

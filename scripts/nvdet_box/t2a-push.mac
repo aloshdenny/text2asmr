@@ -1,0 +1,21 @@
+#!/bin/bash
+# t2a-push <path on tinkerspace, relative to ~/alosh/t2a> [path in repo] [repo]
+# Pulls the files from tinkerspace over ssh, then uploads them to Hugging Face from this Mac.
+# The write token lives only in the macOS Keychain (service hf-t2a-nvdet-write); it is handed to the
+# upload process here and never sent over ssh, so tinkerspace never sees it.
+set -euo pipefail
+SRC=${1:?usage: t2a-push <remote path under ~/alosh/t2a> [repo path] [repo]}
+DST=${2:-$SRC}; REPO=${3:-aoxo/t2a-nvdet}
+BOX=${BOX:?set BOX=user@gpu-box}; STAGE=~/t2a_local/push_stage
+TOKEN=$(security find-generic-password -s hf-t2a-nvdet-write -w 2>/dev/null) || { echo "no token in Keychain: run  security add-generic-password -U -a \"\$USER\" -s hf-t2a-nvdet-write -w"; exit 1; }
+mkdir -p "$STAGE/$(dirname "$SRC")"
+rsync -a --partial --timeout=300 -e "ssh -o BatchMode=yes" "${BOX}:alosh/t2a/${SRC%/}" "$STAGE/$(dirname "$SRC")/"
+L="$STAGE/${SRC%/}"
+HF_TOKEN="$TOKEN" python3 - "$L" "$DST" "$REPO" <<'PY'
+import sys, os
+from huggingface_hub import HfApi
+local, dst, repo = sys.argv[1:]; api = HfApi()
+if os.path.isdir(local): api.upload_folder(repo_id=repo, repo_type="dataset", folder_path=local, path_in_repo=dst, commit_message=f"push {dst}")
+else: api.upload_file(path_or_fileobj=local, path_in_repo=dst, repo_id=repo, repo_type="dataset", commit_message=f"push {dst}")
+print(f"pushed {local} -> {repo}/{dst}")
+PY
